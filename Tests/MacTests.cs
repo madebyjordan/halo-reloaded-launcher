@@ -107,6 +107,17 @@ internal static partial class Tests
                 assets = new[] { new { name = asset, size = 1024 }, new { name = asset + ".sha256", size = 86 } }
                     .Take(complete ? 2 : 1) };
         }
+        foreach (var target in new[] { Target.MacArm64, Target.MacIntel })
+        {
+            string cpu = target == Target.MacArm64 ? "arm64" : "x86_64";
+            var installed = new Slot(new("x", "v0.21.0-beta.31", true), Beta: true);
+            var rows = JsonSerializer.SerializeToElement(new[] { Row("v0.21.0-beta.31", cpu),
+                Row("v1.0.0-beta.1", cpu), Row("v1.0.0-beta.2", cpu, draft: true) });
+            var upgrade = Releases.Choose(rows, Title.Halo3, true, target);
+            Check(upgrade.Version == "v1.0.0-beta.1" && upgrade.OfferedFor(installed) &&
+                !upgrade.SwitchesBranch(installed) && !upgrade.OfferedFor(installed with { Beta = false }),
+                $"first 1.0 beta upgrades the {cpu} beta without offering drafts or switching channels");
+        }
         var json = JsonSerializer.SerializeToElement(new[] { Row("v0.21.0-beta.10", "arm64"),
             Row("v0.21.0-beta.9", "arm64"), Row("v0.21.0-beta.12", "x86_64"), Row("v0.20.0", "arm64"),
             Row("v0.22.0", "arm64", false), Row("v0.23.0", "arm64", true, true) });

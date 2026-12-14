@@ -11,6 +11,8 @@ internal sealed partial class LauncherWindow
 {
     private const int ProfilesPerPage = 4;
     private readonly Dictionary<string, long?> profileScores = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset?> profileDates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TextBlock> createdLabels = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Button> cards = [];
     private int firstPlayer, scoreRequest;
 
@@ -32,30 +34,39 @@ internal sealed partial class LauncherWindow
         var snapshot = State;
         var store = engine.Store;
         int request = ++scoreRequest;
-        string[] names = engine.Profiles.Names.Skip(firstPlayer).Take(ProfilesPerPage)
-            .Where(name => !profileScores.ContainsKey(name)).ToArray();
+        string[] names = scoreLabels.Keys.Where(name => !profileScores.ContainsKey(name)).ToArray();
         if (names.Length == 0) return;
         Run(async () =>
         {
             var scores = await Task.Run(() =>
             {
-                var totals = new Dictionary<string, long?>();
+                var totals = new Dictionary<string, (long? Score, DateTimeOffset? Created)>();
                 // Read the local achievement table at most once per title for the visible cards.
                 var tables = new Dictionary<string, Dictionary<int, int>?>();
                 foreach (var name in names)
                 {
                     if (Volatile.Read(ref scoreRequest) != request) break;
                     var profile = PlayerProfiles.Discover(store, snapshot with { Profile = name });
-                    long? total = null;
-                    foreach (var title in store.Titles)
-                        if (PlayerRecord.Read(title, snapshot[title], profile[title], tables).Score is { } points)
-                            total = (total ?? 0) + points;
-                    totals[name] = total;
+                    var total = Gamerscore.Read(store, snapshot, profile, tables).Total;
+                    DateTimeOffset? created = snapshot.ProfileCreated?.TryGetValue(name, out var date) == true ? date : null;
+                    if (created == null)
+                        foreach (var title in store.Titles)
+                        {
+                            var folder = new DirectoryInfo(Path.Combine(profile[title].Paths.Profiles, profile[title].Xuid));
+                            if (folder.Exists && !folder.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                                folder.CreationTimeUtc.Year > 1970 && (created == null || folder.CreationTimeUtc < created))
+                                created = folder.CreationTimeUtc;
+                        }
+                    totals[name] = (total, created);
                 }
                 return totals;
             });
-            if (closing || page != Page.Players || scoreRequest != request) return;
-            foreach (var (name, score) in scores) profileScores[name] = score;
+            if (closing || page is not (Page.Players or Page.Profiles) || scoreRequest != request) return;
+            foreach (var (name, entry) in scores)
+            {
+                profileScores[name] = entry.Score;
+                profileDates[name] = entry.Created;
+            }
             UpdateCardScores();
         });
     }
@@ -66,6 +77,9 @@ internal sealed partial class LauncherWindow
     {
         foreach (var (name, label) in scoreLabels)
             label.Text = profileScores.GetValueOrDefault(name)?.ToString() ?? "—";
+        foreach (var (name, label) in createdLabels)
+            if (profileDates.GetValueOrDefault(name) is { } date)
+                label.Text = "Created " + date.ToLocalTime().ToString("dd'/'MM'/'yy");
     }
 
     private void MoveProfileFocus(int step)

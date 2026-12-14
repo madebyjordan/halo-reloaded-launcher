@@ -56,6 +56,17 @@ internal sealed record Library(string Root, Game Selected = Game.Halo3, bool Off
     public Slot Odst { get; init; } = new();
     public string? Profile { get; init; }
     public string[] KnownProfiles { get; init; } = [];
+    public Dictionary<string, DateTimeOffset> ProfileCreated { get; init; } = [];
+    public Dictionary<string, Gamerscore> Scores { get; init; } = [];
+    internal Gamerscore Score(string name) => Scores.GetValueOrDefault(name) ?? Gamerscore.Empty;
+    internal Library WithScore(string name, Gamerscore score)
+    {
+        if (Score(name).Same(score)) return this;
+        var scores = new Dictionary<string, Gamerscore>(Scores);
+        if (score.Total == null) scores.Remove(name);
+        else scores[name] = score;
+        return this with { Scores = scores };
+    }
     public bool AutomaticLauncherUpdates { get; init; } = true;
     public bool AutomaticProfileBackups { get; init; } = true;
     public PlayerLocation[] Players { get; init; } = [];
@@ -222,6 +233,9 @@ internal sealed class LibraryStore
         foreach (var title in Titles)
             if (value[title].Install is { Managed: false, LinkedPaths: null } linked)
                 value = value.With(title, LinkedSlot(title, value[title], linked));
+        // A damaged display cache must not block recovery of the actual profiles.
+        if (value.Scores == null || value.Scores.Any(p => !PlayerProfiles.ValidName(p.Key) || p.Value?.Valid != true))
+            value = value with { Scores = [] };
         return PlayerProfiles.Migrate(value);
     }
 

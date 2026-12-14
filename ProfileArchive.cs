@@ -16,6 +16,8 @@ internal sealed record SavedFile(Game Game, string Name, long Size, string Sha25
 internal sealed record BackupHeader(int Format, string Name, DateTimeOffset Created, BackupReason Reason,
     SavedGame[] Games, SavedFile[] Files)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Gamerscore? Scores { get; init; }
     [JsonIgnore] internal bool Automatic => Reason != BackupReason.Manual;
     [JsonIgnore] internal string Label => Reason switch
     {
@@ -34,6 +36,7 @@ internal sealed record ProfileBackup(string Path, BackupHeader Header, string St
 internal static class ProfileArchive
 {
     private const int MaxMetadata = 1024 * 1024;
+    internal const long MaxArchive = ProfileFiles.MaxBytes + 8 * MaxMetadata;
     private static readonly JsonSerializerOptions Format = new()
     {
         MaxDepth = 10, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
@@ -62,7 +65,7 @@ internal static class ProfileArchive
     }
 
     internal static ProfileBackup Write(string path, string name, BackupReason reason, IEnumerable<ProfileCopy> copies,
-        CancellationToken token, bool safety = false)
+        CancellationToken token, Gamerscore scores, bool safety = false)
     {
         if (!PlayerProfiles.ValidName(name) || !path.EndsWith(".haloprofile", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Choose a .haloprofile file.");
@@ -105,7 +108,8 @@ internal static class ProfileArchive
                             records.Add(new(game.Id, file.Name, file.Size, Transfer(input, target, file.Size, token)));
                         }
                     }
-                    var header = new BackupHeader(1, name, DateTimeOffset.UtcNow, reason, games.ToArray(), records.ToArray());
+                    var header = new BackupHeader(scores.Total.HasValue ? 2 : 1, name, DateTimeOffset.UtcNow,
+                        reason, games.ToArray(), records.ToArray()) { Scores = scores.Total.HasValue ? scores : null };
                     using var metadata = archive.CreateEntry("profile.json").Open();
                     JsonSerializer.Serialize(metadata, header, Format);
                 }
@@ -124,7 +128,7 @@ internal static class ProfileArchive
     private static void CheckDirectory(FileStream file)
     {
         Span<byte> footer = stackalloc byte[22];
-        if (file.Length < footer.Length || file.Length > ProfileFiles.MaxBytes + 8 * MaxMetadata)
+        if (file.Length < footer.Length || file.Length > MaxArchive)
             throw new InvalidDataException("Invalid profile backup size.");
         file.Position = file.Length - footer.Length;
         file.ReadExactly(footer);
@@ -157,7 +161,9 @@ internal static class ProfileArchive
             if (input.ReadByte() != -1) throw new InvalidDataException("Invalid profile information.");
         }
         var header = JsonSerializer.Deserialize<BackupHeader>(bytes, Format);
-        if (header == null || header.Format != 1 || !PlayerProfiles.ValidName(header.Name) || !Enum.IsDefined(header.Reason)
+        if (header == null || header.Format != (header.Scores == null ? 1 : 2)
+            || (header.Scores is { } score && (!score.Valid || score.Total == null))
+            || !PlayerProfiles.ValidName(header.Name) || !Enum.IsDefined(header.Reason)
             || header.Games is not { Length: 1 or 2 } || header.Files == null || header.Files.Length + 1 != archive.Entries.Count
             || header.Created == default) throw new InvalidDataException("Unsupported profile backup.");
         var games = new Dictionary<Game, SavedGame>();
@@ -202,9 +208,10 @@ internal static class ProfileArchive
         return new(path, header, Convert.ToHexString(SHA256.HashData(bytes)));
     }
 
-    internal static bool Unchanged(ProfileBackup last, ProfileCopy[] current, CancellationToken token)
+    internal static bool Unchanged(ProfileBackup last, ProfileCopy[] current, Gamerscore scores, CancellationToken token)
     {
         var header = last.Header;
+        if (!scores.Same(header.Scores ?? Gamerscore.Empty)) return false;
         if (header.Games.Length != current.Length || header.Files.Length != current.Sum(x => x.Files.Count)) return false;
         var files = header.Files.ToDictionary(f => f.Entry);
         foreach (var copy in current)
@@ -274,20 +281,23 @@ internal sealed partial class ProfileRecovery
         ProfileFiles.CheckPath(Backups, true);
         Directory.CreateDirectory(Backups);
         var previous = List(profiles.Name);
+        var scores = Gamerscore.Read(Store, State, profiles);
         if (reason == BackupReason.AfterPlay && previous.FirstOrDefault() is { } last &&
-            ProfileArchive.Unchanged(last, copies, token)) return last;
+            ProfileArchive.Unchanged(last, copies, scores, token)) return last;
         string path = Path.Combine(Backups, Prefix(profiles.Name) + Guid.NewGuid().ToString("N") + ".haloprofile");
-        var backup = ProfileArchive.Write(path, profiles.Name, reason, copies, token, safety);
+        var backup = ProfileArchive.Write(path, profiles.Name, reason, copies, token, scores, safety);
         if (backup.Header.Automatic)
             foreach (var stale in previous.Where(b => b.Header.Automatic).Skip(4))
                 Delete(stale);
         return backup;
     }
 
-    public ProfileBackup Export(PlayerProfiles profiles, string path, CancellationToken token)
+    public ProfileBackup Export(PlayerProfiles profiles, string path, CancellationToken token, bool halo3Only = false)
     {
         EnsureIdle();
-        return ProfileArchive.Write(path, profiles.Name, BackupReason.Manual, Store.Titles.Select(t =>
-            ProfileCopy.Inspect(t, profiles[t], "Current copy", State.Last(t, profiles.Name), false)), token);
+        return ProfileArchive.Write(path, profiles.Name, BackupReason.Manual, Store.Titles
+            .Where(t => !halo3Only || t == Title.Halo3).Select(t =>
+            ProfileCopy.Inspect(t, profiles[t], "Current copy", State.Last(t, profiles.Name), false)), token,
+            Gamerscore.Read(Store, State, profiles));
     }
 }

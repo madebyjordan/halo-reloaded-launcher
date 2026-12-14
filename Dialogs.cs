@@ -62,6 +62,7 @@ internal sealed partial class LauncherWindow
 
     private void Dismiss()
     {
+        ClearSyncPreview();
         launcherStatus = null;
         if (modal != null) stage.Children.Remove(modal);
         modal = null;

@@ -225,8 +225,10 @@ internal sealed partial class LauncherWindow
         ShowModal(panel);
     }
 
-    private void PreviewBackup(ProfileBackup backup, bool import, bool controls = false)
+    private void PreviewBackup(ProfileBackup backup, bool import, bool controls = false, SyncFile? transfer = null)
     {
+        // The same transfer owns successive previews when controls are toggled.
+        if (transfer != null) syncPreview = null;
         var header = backup.Header;
         var panel = Panel(import ? "Import profile" : "Restore profile",
             header.Name + "   ·   " + LocalTime(header.Created) + "   ·   " + header.Label);
@@ -239,17 +241,35 @@ internal sealed partial class LauncherWindow
             panel.Children.Add(Label(Games.For(game.Game).Name + "   ·   " + CountText(game.Earned) + "   ·   " + files, 22, Highlight));
             if (game.Played.HasValue) panel.Children.Add(Info("Last played   " + LocalTime(game.Played)));
         }
-        panel.Children.Add(Info("This selects " + header.Name + " and replaces matching local files. A safety backup is made first. Online sign-in stays separate."));
+        if (header.Scores is { } scores)
+        {
+            panel.Children.Add(Info($"Gamerscore   {scores.Total}G   ·   {scores.Breakdown}"));
+            if (import && engine.Profiles.Names.Contains(header.Name, StringComparer.Ordinal))
+            {
+                panel.Children.Add(Row("Update gamerscore only", () =>
+                {
+                    syncPreview = null;
+                    ProfileWork("Updating gamerscore", (r, _, ct) => r.ImportGamerscore(backup, ct),
+                        () => Message("Gamerscore updated", $"{header.Name} now has {State.Score(header.Name).Total}G. " +
+                            "Your local saves, settings and achievement files are unchanged."), transfer: transfer);
+                }, true));
+            }
+        }
+        panel.Children.Add(Info("A full import or restore selects " + header.Name + " and replaces matching local files. A safety backup is made first. Online sign-in stays separate."));
         if (available.Any(g => g.Controls.Count > 0))
         {
             panel.Children.Add(Row("Include control settings   ·   " + (controls ? "On" : "Off"),
-                () => PreviewBackup(backup, import, !controls)));
+                () => PreviewBackup(backup, import, !controls, transfer)));
             if (controls) panel.Children.Add(Info("These settings affect every player using the selected game."));
         }
         string verb = import ? "Import" : "Restore";
-        void Start(Title? game) => ProfileWork(import ? "Importing profile" : "Restoring profile",
-            (r, _, t) => r.Restore(backup, import, game, controls, t),
-            () => RecoveryComplete(import ? "Profile imported" : "Profile restored", game));
+        void Start(Title? game)
+        {
+            syncPreview = null;
+            ProfileWork(import ? "Importing profile" : "Restoring profile",
+                (r, _, t) => r.Restore(backup, import, game, controls, t),
+                () => RecoveryComplete(import ? "Profile imported" : "Profile restored", game), transfer: transfer);
+        }
 
         if (available.Length == 2)
             panel.Children.Add(Row(verb + " both games", () => Start(null), true));
@@ -260,8 +280,10 @@ internal sealed partial class LauncherWindow
         }
         if (!import)
             panel.Children.Add(Pair("Back to backups", BrowseBackups, "Delete backup", () => ConfirmDelete(backup)));
+        else if (transfer != null) panel.Children.Add(Row("Cancel", Dismiss));
         else panel.Children.Add(Row("Cancel", ProfileDialog));
         ShowModal(panel);
+        syncPreview = transfer;
     }
 
     private void ConfirmDelete(ProfileBackup backup)
@@ -308,6 +330,6 @@ internal sealed partial class LauncherWindow
         if (Path.GetExtension(path) == "") path += ".haloprofile";
         if (File.Exists(path)) { Message("Choose a new file", "An existing backup already uses this name. Export again with a new name to keep both copies."); return; }
         ProfileWork("Exporting profile", (r, p, token) => r.Export(p, path, token),
-            () => Message("Profile exported", "Import this .haloprofile file on Windows or Linux. Online sign-in stays on this device.\n\n" + path), false);
+            () => Message("Profile exported", "Import this .haloprofile file on Windows, Linux or Mac. Online sign-in stays on this device.\n\n" + path), false);
     });
 }

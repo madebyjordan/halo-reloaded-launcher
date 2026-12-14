@@ -40,7 +40,10 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         var known = State.KnownProfiles.Append(State.Profile).Append(name)
             .OfType<string>().Where(tag => tag != PlayerProfiles.Default)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        Store.Save(State with { Profile = name, KnownProfiles = known });
+        var next = State with { Profile = name, KnownProfiles = known };
+        if (!Profiles.Names.Contains(name, StringComparer.OrdinalIgnoreCase))
+            next = next with { ProfileCreated = new(State.ProfileCreated ?? []) { [name] = DateTimeOffset.UtcNow } };
+        Store.Save(next);
         RefreshProfiles();
     }
 
@@ -67,7 +70,19 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         var slot = State[t];
         if (slot.Install is not { } game) return;
         using var macLock = game.Managed ? Store.LockMacGame() : null;
-        Store.Change(t, s => s with { Install = null, Previous = null });
+        // A linked install can be the only source of a game's points table.
+        // Snapshot each player's unlocks before we lose that path.
+        var next = State;
+        var tables = new Dictionary<string, Dictionary<int, int>?>();
+        foreach (var name in Profiles.Names)
+        {
+            var player = PlayerProfiles.Discover(Store, State with { Profile = name });
+            var record = PlayerRecord.Read(t, player[t], tables);
+            if (record.Points != null)
+                next = next.WithScore(player.Name, Gamerscore.FromRecords(next, player.Name,
+                    new Dictionary<Game, PlayerRecord> { [t.Id] = record }));
+        }
+        Store.Save(next.With(t, slot with { Install = null, Previous = null }));
         RefreshProfiles();
         InstallTransaction.Retire(t, game);
         if (slot.Previous != null) InstallTransaction.Retire(t, slot.Previous);

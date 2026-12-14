@@ -53,6 +53,7 @@ jobs:
           dotnet "$tests" --check-upgrade-ui
           dotnet "$tests" --check-menu-ui
           dotnet "$tests" --check-profile-ui
+          dotnet "$tests" --check-sync
           python publish.py --platform ${{ matrix.platform }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

@@ -22,11 +22,19 @@ internal sealed partial class LauncherWindow
     {
         if (work != null || operation != null || launching || recoveryRequired) return;
         Dismiss();
-        if (page == Page.Players && next != Page.Players)
+        if (page is Page.Players or Page.Profiles)
         {
             ++scoreRequest;
             scoreLabels.Clear();
+            createdLabels.Clear();
             cards.Clear();
+        }
+        if (next == Page.Profiles)
+        {
+            engine.RefreshProfiles();
+            profileScores.Clear();
+            profileDates.Clear();
+            firstSetting = 0;
         }
         page = next;
         menuNotice = null;
@@ -216,18 +224,6 @@ internal sealed partial class LauncherWindow
 
     private void MenuRow(string title, Action action, int y, bool accent = false) =>
         canvas.At(Row(title, action, accent, 666), 480, y);
-
-    private void DrawProfileTools()
-    {
-        Heading("Profiles", 201);
-        MenuRow("Switch profile", SwitchProfile, 270, true);
-        MenuRow("Edit Profile", ProfileDialog, 321);
-        MenuRow("Create Profile", CreateProfile, 372);
-        Heading("Recovery", 435);
-        MenuRow("Repair profile", SearchForProfiles, 500, profileHealth?.Attention == true);
-        MenuRow("Back up now", BackUpNow, 551);
-        MenuRow("Restore previous backup", BrowseBackups, 602);
-    }
 
     private void DrawGameTools()
     {

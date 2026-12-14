@@ -20,7 +20,7 @@
         aria-hidden="true"><path d="${icons[id]}"/></svg>`;
     let page, playerReturn, optionsByPlatform;
     const prefs = () => optionsByPlatform[platform];
-    const points = name => name === 'Player One' ? 180 : name === 'Pilot' ? 20 : 0;
+    const points = name => name === 'Player One' ? 180 : name === 'Pilot' ? 200 + (prefs().pilotOdst || 0) : 0;
     function header() {
         return `<div class="backdrop"><div class="scenery"></div></div>
             <button class="player" data-do="profile" aria-label="Player profile">
@@ -325,6 +325,33 @@
         setup.finished.push(job.id);
     }
     const sections = ['General', 'Profiles', 'Games', 'Help'];
+    let sampleDeadline = 0, sampleTick, firstProfile = 0;
+    function profileSettings() {
+        const list = prefs().players;
+        const rows = list.slice(firstProfile, firstProfile + 3).map((name, i) => {
+            const id = i + firstProfile;
+            const player = `<span class="avatar"></span><span>${name}<span class="score"><i>G</i> ${points(name)}</span></span>`;
+            return `<div>${button('use-player', player, 'profile-tag', id)}
+                <span>Created ${['11/12/26', '13/12/26', '14/12/26', '14/12/26'][id]}</span>
+                ${button('edit-row', 'Edit', 'text-link', id)}</div>`;
+        }).join('');
+        const sync = sampleDeadline ?
+            `<span>Enter this code on your new device,<br>then confirm the matching number here.</span>
+            <span><strong class="sync-code">R53S01</strong>${button('cancel-sync', '<span id="sync-time">5:00</span> Cancel', 'toggle')}</span>` :
+            `<span>Copy a profile once between two devices<br>on the same local network.</span>
+            <span>${button('get-code', 'Get code', 'toggle')}${button('enter-code', 'Enter code', 'toggle', '', 'aria-pressed="true"')}</span>`;
+        const tools = `<div class="profile-tools">${button('profile', 'Switch profile')}${button('create-player', 'Create Profile')}
+            ${button('recover', 'Repair profile')}${button('backup', 'Back up now')}${button('restore', 'Restore previous backup')}</div>`;
+        return `<div class="profile-list">${rows}
+            ${list.length > 3 ? button('more-players', firstProfile ? 'Previous' : 'Next') : ''}</div>
+            <h2>Sync Profiles</h2><div class="row profile-sync">${sync}</div>${sampleDeadline ? '' : tools}`;
+    }
+    function countDown() {
+        const remaining = Math.ceil((sampleDeadline - Date.now()) / 1000);
+        if (remaining <= 0) return act('cancel-sync');
+        $('#sync-time').textContent = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
+        sampleTick = setTimeout(countDown, 1000);
+    }
     function menu() {
         const tab = sections.map(label =>
             button('tab', label, 'game-row' + (page === label ? ' active' : ''), label,
@@ -340,11 +367,7 @@
                 <h2>Installation</h2>
                 ${line('Change install location', '<span class="path">' + (setup?.root || prefs().root) + '</span>' +
                     button('location', 'Change', 'toggle'))}`,
-            Profiles: `<h2>Profiles</h2>
-                ${option('profile', 'Switch profile')}${option('edit-player', 'Edit Profile')}
-                ${option('create-player', 'Create Profile')}
-                <h2>Recovery</h2>${option('recover', 'Repair profile')}
-                ${option('backup', 'Back up now')}${option('restore', 'Restore previous backup')}`,
+            Profiles: profileSettings(),
             Games: `<h2>Games</h2>
                 ${ids.map(key => line(games[key].name + ' · ' + (library()[key]?.version || 'Not installed'), branch(key))).join('')}
                 ${setup ? option('options', 'Install Options') + option('stop-install', 'Return to library') :
@@ -383,7 +406,8 @@
     }
     function profile() {
         const stats = current()?.stats;
-        openDialog(prefs().player, `<p>${points(prefs().player)} G · ${games[active].name}</p><div class="stack">
+        const breakdown = prefs().player === 'Pilot' && prefs().pilotOdst ? ' · Halo 3 200G · ODST 5G' : '';
+        openDialog(prefs().player, `<p>Gamerscore ${points(prefs().player)}G${breakdown}</p><div class="stack">
             ${line('Playtime', stats ? stats.hours + ' hours' : '—')}
             ${line('Achievements', stats ? stats.earned + ' of ' + stats.total : '—')}
             ${line('Completion', stats ? completion(stats.earned, stats.total) : '—')}
@@ -489,6 +513,12 @@
     }
 
     function act(action, value) {
+        if (sampleDeadline) {
+            clearTimeout(sampleTick);
+            sampleDeadline = 0;
+            if (!['reset', 'platform', 'view'].includes(action)) return render();
+        }
+        if (action !== 'more-players') firstProfile = 0;
         if (action === 'reset') return reset();
         if (action === 'platform' || action === 'view') {
             if (action === 'platform' && platform === value) return;
@@ -533,6 +563,37 @@
             page = 'Players';
             break;
         case 'edit-player': return profile();
+        case 'edit-row':
+            if (prefs().players[Number(value)] !== prefs().player)
+                return openDialog('Edit ' + prefs().players[Number(value)], option('switch-edit', 'Switch and edit', '', value));
+            return profile();
+        case 'switch-edit':
+            prefs().player = prefs().players[Number(value)];
+            render();
+            return profile();
+        case 'more-players': firstProfile = firstProfile ? 0 : 3; break;
+        case 'get-code': return openDialog('Choose a profile to send',
+            prefs().players.map(name => option('sample-code', 'Send ' + name)).join(''), 'Offline preview');
+        case 'sample-code':
+            sampleDeadline = Date.now() + 300000;
+            render();
+            return countDown();
+        case 'enter-code': return openDialog('Enter code',
+            '<p>This preview uses sample profiles. No devices will connect.</p>' +
+            option('preview-match', 'Use sample code R53S01'), 'Offline preview');
+        case 'preview-match': return openDialog('Check the number  483921',
+            option('preview-import', 'Simulate approval on the other device'), 'Offline preview');
+        case 'preview-import': return openDialog('Import profile',
+            '<p>Pilot · Gamerscore 205G · Halo 3 200G · ODST 5G</p>' +
+            option('preview-score', 'Update gamerscore only', 'Keep local saves and settings') +
+            option('preview-copy', 'Import Halo 3 only', 'Back up and replace matching progress'), 'Offline preview');
+        case 'preview-score':
+            prefs().pilotOdst = 5;
+            render();
+            return announce('Gamerscore updated for Pilot · 205G');
+        case 'preview-copy':
+            prefs().pilotOdst = 5;
+            return act('use-player', '1');
         case 'use-player': prefs().player = prefs().players[Number(value)]; page = null; break;
         case 'create-player':
             if (prefs().players.length >= 4) return announce('The preview has four sample profiles.');

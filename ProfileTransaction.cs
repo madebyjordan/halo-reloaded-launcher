@@ -10,7 +10,7 @@ internal sealed class ProfileTransaction : IDisposable
     private sealed record Change(Game Game, string Id, string Name, string Target, string? Before, string After,
         bool Held = false);
     private sealed record Journal(Guid Id, string? Player, string[] Known, PlayerLocation[] History, Change[] Changes,
-        string Affected, Game[] Titles);
+        string Affected, Game[] Titles, Gamerscore? PriorScore = null, Gamerscore? AppliedScore = null);
     private sealed record UndoSummary(string Affected);
     private const int JournalLimit = 4 * 1024 * 1024;
     private readonly LibraryStore store;
@@ -133,12 +133,14 @@ internal sealed class ProfileTransaction : IDisposable
     private static IOException Changed() => new("A file has changed since the repair. Newer progress was left untouched. Review the available backups.");
 
     public void Commit(Func<Library> result, CancellationToken token, Action<int>? afterWrite = null,
-        string? affected = null, Game[]? titles = null)
+        string? affected = null, Game[]? titles = null, Gamerscore? scores = null)
     {
         using var macLock = store.LockMacGame();
         var state = store.Current;
+        var player = affected ?? state.Profile ?? PlayerProfiles.Default;
         var journal = new Journal(id, state.Profile, state.KnownProfiles, state.Players, changes.ToArray(),
-            affected ?? state.Profile ?? PlayerProfiles.Default, titles ?? changes.Select(c => c.Game).Distinct().ToArray());
+            player, titles ?? changes.Select(c => c.Game).Distinct().ToArray(),
+            scores == null ? null : state.Score(player), scores);
         token.ThrowIfCancellationRequested();
         Journal? previous = null;
         if (HasUndo(store))
@@ -165,7 +167,8 @@ internal sealed class ProfileTransaction : IDisposable
                 else Replace(Incoming(i), change.Target, change.After, change.Before);
                 afterWrite?.Invoke(i);
             }
-            store.Save(result());
+            var next = result();
+            store.Save(scores == null ? next : next.WithScore(player, scores));
             File.Move(Pending(store), Undo(store), true);
         }
         catch
@@ -186,6 +189,7 @@ internal sealed class ProfileTransaction : IDisposable
             || journal.History is not { Length: <= 96 } || journal.Known == null ||
             !PlayerProfiles.ValidName(journal.Affected) || journal.Titles is not { Length: 1 or 2 } ||
             journal.Titles.Any(t => !Enum.IsDefined(t)) ||
+            journal.PriorScore?.Valid == false || journal.AppliedScore?.Valid == false ||
             (journal.Player != null && !PlayerProfiles.ValidName(journal.Player)) ||
             journal.Known.Any(x => !PlayerProfiles.ValidName(x)) ||
             journal.History.Any(x => x == null || !ProfileFiles.ValidId(x.Id) || !PlayerProfiles.ValidName(x.Name)
@@ -282,7 +286,10 @@ internal sealed class ProfileTransaction : IDisposable
         var history = record.History.Where(Affected).Concat(store.Current.Players.Where(p => !Affected(p))).Take(96).ToArray();
         var known = record.Known.Concat(store.Current.KnownProfiles.Where(n =>
             !n.Equals(record.Affected, StringComparison.OrdinalIgnoreCase))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        store.Save(store.Current with { Profile = record.Player, KnownProfiles = known, Players = history });
+        var restored = store.Current with { Profile = record.Player, KnownProfiles = known, Players = history };
+        if (record.PriorScore != null && restored.Score(record.Affected).Same(record.AppliedScore))
+            restored = restored.WithScore(record.Affected, record.PriorScore);
+        store.Save(restored);
         File.Delete(Pending(store));
         Cleanup(folder);
     }

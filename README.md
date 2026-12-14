@@ -98,6 +98,27 @@ The launcher reads local profile names and IDs from the games' catalogs, ODST id
 
 Managed ODST uses `%LOCALAPPDATA%\halo-profiles` on Windows or `$XDG_DATA_HOME/halo-profiles` on Linux. An explicit absolute `ODST_PROFILES` location takes precedence. If an earlier managed installation has progress for the selected player under `data/odst/profiles`, it stays in use for that player. Linking a portable copy preserves its own save location.
 
+## Copy a profile to another device
+
+![Profile settings and Sync Profiles](docs/menu-profiles.png)
+
+Use **Menu → Profiles** on both devices. Each row shows a player, the local score when available, and the local creation date if known. Select a name to play as that person or **Edit** to manage their profile. A dash means there is no score record.
+
+1. Close both games. Connect both devices to the same private Wi-Fi or Ethernet network. Open a launcher with **Sync Profiles** on each device.
+2. On the device with your progress, choose **Get code** and select the profile to send. The six-character code expires after five minutes.
+3. On the new device, choose **Enter code**, type the code and select **Connect**. Compare the number shown on both screens. Only approve the transfer on the source device if the numbers match.
+4. Review the gamertag, gamerscore and progress. If you already have that profile on the new device, **Update gamerscore only** keeps your local saves, achievements and controls unchanged. To copy the full profile, choose **Import Halo 3 only** on a Mac. Windows and Linux can also offer ODST when the source has it. Import selects that profile and backs up existing progress before replacing matching files. Leave **Include control settings** off to keep the new device’s controls.
+
+### Account gamerscore
+
+The launcher shows the combined gamerscore for each gamertag, including points earned in games that are uninstalled or unavailable on this device. Select **Edit** for a breakdown by game. Each achievement counts once per game, even after repeated transfers. The number of achievements earned and completion percentage on a game’s page still come from that game’s local files.
+
+For an existing transfer, open the updated launcher on both devices and sync the profile again. Earlier versions only sent the receiving device’s supported games. The updated launcher reads older backups. Backups with gamerscore data require the updated launcher.
+
+Sync is a one-time copy of one profile. Repeat for another player or to bring newer progress back. It does not continuously merge saves. Online sign-in stays on each device. Sign in separately through the in-game Guide.
+
+Discovery uses IPv4 on the local network and the copy uses a direct TLS connection. The sending launcher listens on UDP and TCP port 49763 during pairing. Allow local network access on your private network if prompted. Guest networks can prevent devices from seeing each other. If discovery fails, use **Edit → Export profile** on the source, move the file privately, and choose **Enter code → Import profile** on the destination.
+
 ## Recover a profile
 
 Close both games and their setup windows, then follow two steps.
@@ -122,11 +143,11 @@ If the library itself is missing or unreadable, **Recover library** offers the l
 
 For online access, select **Trouble signing in?**. In Halo 3, open the Guide with **Home** or the controller Guide button and select **Sign in to Halo 3 Online**. Online sign-in remains separate from local recovery.
 
-### Backups and moving to another PC
+### Backups and portable files
 
 **Automatic backups** starts on. The launcher backs up player data before a managed game update or repair and after a successful session when progress or controls changed. It keeps the five most recent automatic copies per player. **Back up now** creates a manual copy that stays until you confirm **Delete backup**. Repairs, imports, restores and undo create safety copies even with automatic backups off. Those safety copies count toward the five automatic copies.
 
-Use **Export profile** to save a portable `.haloprofile` file on a different drive. On Windows or Linux, select **Import profile**, check the gamertag and date, then choose which games to restore. The file contains local player IDs, available game saves, achievements, profile settings and recognized input preferences. It excludes online account files, sign-in sessions, game programs and shared DLC. Exports are unencrypted. Keep them private. The launcher checks the archive contents and file hashes before restoring any progress.
+Use **Export profile** to save a portable `.haloprofile` file on a different drive. On Windows, Linux or Mac, select **Import profile**, check the gamertag and date, then choose which games to restore. The file contains local player IDs, available game saves, achievements, profile settings and recognized input preferences. It excludes online account files, sign-in sessions, game programs and shared DLC. Exports are unencrypted. Keep them private. The launcher checks the archive contents and file hashes before restoring any progress.
 
 Local backups are stored under `recovery/backups` in the per-user state folder below. The library mirror is `recovery/library.last-good.json`. Keep an exported copy on another drive to protect against disk loss. An archive can contain up to 2,048 files, 128 MiB per file and 512 MiB in total. A backup that exceeds these limits stops with an error.
 
@@ -178,6 +199,8 @@ dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-upgrade-ui
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-linked-updates
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-game-offers
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-profile-ui
+dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-sync
+dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-recovery
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --screens out/screens
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-releases
 ```

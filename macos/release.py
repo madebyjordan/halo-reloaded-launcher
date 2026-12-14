@@ -128,6 +128,7 @@ def launcher_image(args, staging, identity):
     info = dict(CFBundleName="Halo Reloaded", CFBundleDisplayName="Halo Reloaded", CFBundleExecutable=binary.name,
                 CFBundleIdentifier=LAUNCHER_ID, CFBundlePackageType="APPL", CFBundleIconFile="HaloReloaded.icns",
                 CFBundleVersion=version(), CFBundleShortVersionString=version(), NSHighResolutionCapable=True,
+                NSLocalNetworkUsageDescription="Find your other Halo Reloaded launcher and copy a profile when you choose Sync Profiles.",
                 LSMinimumSystemVersion="14.4", LSApplicationCategoryType="public.app-category.games")
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(LAUNCHER / "LICENSE", resources / "LICENSE.txt")

@@ -63,7 +63,7 @@ internal sealed partial class LauncherWindow : Window
             }
             else if (!e.Cancel && !FinishLauncherUpdate()) e.Cancel = true;
         };
-        Closed += (_, _) => { closing = true; checks?.Cancel(); lifetime.Cancel(); };
+        Closed += (_, _) => { closing = true; checks?.Cancel(); lifetime.Cancel(); ClearSyncPreview(); };
         bool firstOpen = true;
         Opened += (_, _) =>
         {
@@ -145,7 +145,7 @@ internal sealed partial class LauncherWindow : Window
         Run(async () =>
         {
             var results = await Task.Run(() => engine.Store.Titles.ToDictionary(
-                t => t.Id, t => PlayerRecord.Read(t, snapshot[t], profiles[t])));
+                t => t.Id, t => PlayerRecord.Read(t, profiles[t])));
             if (closing || !ReferenceEquals(profiles, engine.Profiles)) return;
             foreach (var t in engine.Store.Titles)
                 if (State[t].Install == snapshot[t].Install) records[t.Id] = results[t.Id];
@@ -239,9 +239,10 @@ internal sealed partial class LauncherWindow : Window
             Child = Label("G", 13, "#0B0F14", FontWeight.Bold, align: TextAlignment.Center)
         }, 72, 35);
         score.IsHitTestVisible = false;
-        var scores = records.Values.Where(r => r.Score.HasValue).Select(r => (long)r.Score!.Value).ToArray();
-        header.At(Label(scores.Length == 0 ? "—" : scores.Sum().ToString(), 16, "#E6FFFFFF", FontWeight.Light), 90, 33);
-        canvas.At(Hit("Player profile", header, () => Safely(SwitchProfile), work == null), 32, 59);
+        var points = Gamerscore.FromRecords(State, engine.Profiles.Name, records);
+        header.At(Label(points.Total?.ToString() ?? "—", 16, "#E6FFFFFF", FontWeight.Light), 90, 33);
+        var profile = canvas.At(Hit("Player profile", header, () => Safely(SwitchProfile), work == null), 32, 59);
+        if (points.Total.HasValue) ToolTip.SetTip(profile, points.Breakdown);
         if (page == Page.Library && profileHealth is { Attention: true } && !setup && !progress)
             canvas.At(TextButton("Profile needs attention", SearchForProfiles, "#F2B74D", 18, enabled: work == null), 104, 117);
         else if (page == Page.Library && repairedPlayer == engine.Profiles.Name && !setup && work == null)

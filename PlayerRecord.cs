@@ -2,14 +2,15 @@ using System.Buffers.Binary;
 
 namespace HaloReloaded;
 
-internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total = null, int? Score = null)
+internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total = null, Dictionary<int, int>? Points = null)
 {
+    public int? Score => Points?.Values.Sum();
     public string Completion => Total > 0 && Earned.HasValue
         ? Math.Round(100.0 * Earned.Value / Total.Value, MidpointRounding.AwayFromZero) + "%" : "—";
     public string Achievements => Earned.HasValue
         ? Total.HasValue ? $"{Earned} of {Total}" : $"{Earned} earned" : "—";
 
-    public static PlayerRecord Read(Title title, Slot slot, GameProfile player,
+    public static PlayerRecord Read(Title title, GameProfile player,
         Dictionary<string, Dictionary<int, int>?>? tables = null)
     {
         Dictionary<int, int>? Table(string path)
@@ -19,7 +20,6 @@ internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total 
             return value;
         }
         var (name, id, paths) = player;
-        if (slot.Install == null) return new(name);
         try
         {
             string file = title == Title.Halo3 ? Path.Combine(paths.Profiles, id, "achievements.bin")
@@ -31,7 +31,7 @@ internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total 
             var table = title == Title.Halo3 ? Table(dlc) : null;
             table ??= Table(Path.Combine(paths.Data, "default.pe"));
             if (table == null || !earned.All(table.ContainsKey)) return new(name, earned.Count);
-            return new(name, earned.Count, table.Count, earned.Sum(key => table[key]));
+            return new(name, earned.Count, table.Count, earned.ToDictionary(key => key, key => table[key]));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(name); }
     }

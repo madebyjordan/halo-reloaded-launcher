@@ -92,6 +92,16 @@ internal static partial class Tests
         Press("Work offline");
         Press("Go online");
         Click(65, 312);
+        Check(ButtonFor("Edit Copper") != null && ButtonFor("Edit Player 1") != null &&
+            ButtonFor("Get code") != null && ButtonFor("Enter code") != null, "per-player actions and both sides of sync");
+        Press("Edit Player 1");
+        Press("Cancel");
+        Check(engine.Profiles.Name == "Copper", "opening another profile never silently switches players");
+        Press("Enter code");
+        window.GetVisualDescendants().OfType<TextBox>().Single().Text = "123";
+        Press("Connect");
+        Check(ButtonFor("Connect") != null && engine.Profiles.Name == "Copper", "invalid code stays in the form");
+        Press("Cancel");
         Check(ButtonFor("Repair profile") != null && ButtonFor("Restore previous backup") != null,
             "profile recovery is available directly from the Profiles page");
         Press("Switch profile");
@@ -112,6 +122,12 @@ internal static partial class Tests
             "header switches and remembers profiles");
         foreach (string player in new[] { "Green", "Red", "Blue", "Purple", "White" })
             engine.SelectProfile(player);
+        Press("Menu");
+        Press("Profiles");
+        Press("Next");
+        Check(ButtonFor("Previous") != null && ButtonFor("Edit Silver") != null, "settings paginate past three players");
+        Press("Previous");
+        Press("Close Menu");
         Press("Player profile");
         Check(ButtonFor("Use profile White") != null && ButtonFor("Previous") != null, "show page of active user");
         Press("Previous");

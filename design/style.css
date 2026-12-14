@@ -172,6 +172,17 @@ svg { display: block; flex-shrink: 0; }
 .menu-content .toggle { flex-shrink: 0; padding: 0 1.25cqw; height: 3.91cqw; background: #1c2528; border: 1px solid #2e3639; color: var(--theme); }
 .menu-content .toggle[aria-pressed="true"] { background: rgb(var(--rgb), .55); color: white; }
 .menu-content .option { min-height: 0; width: 100%; height: 3.45cqw; margin-bottom: .55cqw; padding: 0 1cqw; }
+.profile-list { position: relative; height: 15.95cqw; color: var(--theme); }
+.profile-list > div, .profile-tag, .profile-tools { display: flex; align-items: center; gap: 1.56cqw; }
+.profile-list > div { margin-bottom: 1.8cqw; }
+.profile-tag { flex: 1; font-size: 1.85cqw; text-align: left; }
+.profile-list .text-link { color: #a8c1e1; font-size: 1.5cqw; }
+.profile-list > .text-link { position: absolute; top: 16cqw; right: 0; }
+.profile-tools { justify-content: space-between; gap: .35cqw; }
+.profile-tools .text-link { font-size: 1.35cqw; color: var(--theme); }
+.profile-sync > span:last-child { gap: .7cqw; }
+.sync-code { border: 2px solid #62bdfd; color: #62bdfd; padding: 1cqw 1.25cqw; margin-right: .9cqw; }
+#sync-time { color: var(--theme); }
 .menu-footer { position: absolute; display: grid; gap: .7cqw; justify-items: start; bottom: 4%; left: var(--edge); }
 .menu-footer .text-link { color: var(--theme); font-size: 1.6cqw; }
 .player-picker { position: absolute; inset: 27% 0 6%; display: flex; align-items: center; flex-direction: column; }

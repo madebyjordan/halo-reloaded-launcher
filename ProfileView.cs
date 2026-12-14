@@ -140,7 +140,8 @@ internal sealed partial class LauncherWindow
         var loading = modal;
         Run(async () =>
         {
-            var (report, backup) = await Task.Run(() => (Recovery.Inspect(player), Recovery.List(player.Name).FirstOrDefault()));
+            var (report, backup, score) = await Task.Run(() => (Recovery.Inspect(player),
+                Recovery.List(player.Name).FirstOrDefault(), Gamerscore.Read(engine.Store, State, player)));
             if (closing || modal != loading || player != engine.Profiles) return;
             profileHealth = report;
             Draw();
@@ -151,6 +152,7 @@ internal sealed partial class LauncherWindow
             header.At(Label(backup == null ? "No local backups yet" : "Last backup   " + LocalTime(backup.Header.Created) +
                 "   ·   " + backup.Header.Label, 19, "#B3C5D9", width: 532), 65, 31);
             panel.Children.Add(header);
+            if (score.Total.HasValue) panel.Children.Add(Info($"Gamerscore   {score.Total}G   ·   {score.Breakdown}"));
             foreach (var title in engine.Store.Titles)
             {
                 var status = report[title];
@@ -201,7 +203,7 @@ internal sealed partial class LauncherWindow
     }
 
     private void ProfileWork(string title, Action<ProfileRecovery, PlayerProfiles, CancellationToken> job,
-        Action finished, bool refresh = true, string? detail = null, Action<Exception>? failed = null)
+        Action finished, bool refresh = true, string? detail = null, Action<Exception>? failed = null, SyncFile? transfer = null)
     {
         if (operation != null || engine.Busy || profileJob) return;
         Run(async () =>
@@ -222,14 +224,18 @@ internal sealed partial class LauncherWindow
                 profileJob = false;
                 operation = null;
                 Dismiss();
+                transfer?.Dispose();
             }
             if (closing) return;
             if (Recovery.Interrupted || engine.Store.NeedsLibraryRecovery) { OpenLibrary(null, false); return; }
             if (refresh)
             {
                 records.Clear();
+                profileScores.Clear();
+                profileDates.Clear();
                 profileHealth = null;
                 Draw();
+                if (page == Page.Players) ReadCardScores();
                 ReadPlayers();
                 CheckProfileHealth();
             }

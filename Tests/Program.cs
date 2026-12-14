@@ -43,6 +43,10 @@ internal static partial class Tests
             else if (args is ["--check-upgrade-ui"]) CheckUpgradeUi();
             else if (args is ["--check-menu-ui"]) CheckMenuUi();
             else if (args is ["--check-profile-ui"]) CheckRecoveryUi();
+            else if (args is ["--check-sync"]) { CheckGamerscore(); CheckProfileSync(); }
+            else if (args is ["--check-gamerscore"]) CheckGamerscore();
+            else if (args is ["--check-recovery"]) RecoveryTests().GetAwaiter().GetResult();
+            else if (args is ["--check-sync", var frames]) CheckProfileSync(Path.GetFullPath(frames));
             else if (args is ["--check-releases"]) Published().GetAwaiter().GetResult();
             else if (args is ["--check-game-offers"]) GameOffers().GetAwaiter().GetResult();
             else if (args is ["--check-linked-updates"]) LinkedUpdates().GetAwaiter().GetResult();
@@ -57,6 +61,7 @@ internal static partial class Tests
                 ChildProcess().GetAwaiter().GetResult();
                 Preferences();
                 DiscoverProfiles();
+                CheckGamerscore();
                 ProfileSharing().GetAwaiter().GetResult();
                 LegacyProfiles().GetAwaiter().GetResult();
                 RecoveryTests().GetAwaiter().GetResult();
@@ -175,6 +180,15 @@ internal static partial class Tests
                 return new { tag_name = tag, draft = false, prerelease,
                     assets = new[] { new { name = asset, size = 1024 }, new { name = asset + ".sha256", size = 96 } } };
             }
+            var rollover = JsonSerializer.SerializeToElement(new[] {
+                Row("v0.21.0-beta.30", true), Row("v1.0.0-beta.1", true), Row("v0.20.4", false) });
+            var upgrade = Releases.Choose(rollover, Title.Halo3, true, windows);
+            var installed = new Slot(new("x", "v0.21.0-beta.30", true), Beta: true);
+            Check(upgrade.Version == "v1.0.0-beta.1" && upgrade.OfferedFor(installed) &&
+                !upgrade.SwitchesBranch(installed) && !upgrade.OfferedFor(installed with { Beta = false }),
+                "the first 1.0 beta upgrades the previous beta without switching channels");
+            Check(Releases.Choose(rollover, Title.Halo3, false, windows).Version == "v0.20.4",
+                "the new beta series leaves Stable alone");
             var rows = JsonSerializer.SerializeToElement(new[] { Row("v1.0.0-beta.9", true), Row(beta.Version, true),
                 Row("v2.0.0", false), Row("v3.0.0", true), Row("v4.0.0-beta.1", false) });
             Check(Releases.Choose(rows, Title.Halo3, true, windows).Version == beta.Version,
@@ -260,7 +274,7 @@ internal static partial class Tests
             var root = temp.Folder(t.Key);
             var paths = new GamePaths(root, "", Path.Combine(root, "profiles"), Path.Combine(root, "dlc"));
             var record = EarnAchievement(t, paths, "E000000000000001");
-            var player = PlayerRecord.Read(t, new Slot(new("x", "v1", true)), new("Player 1", "E000000000000001", paths));
+            var player = PlayerRecord.Read(t, new("Player 1", "E000000000000001", paths));
             Check(player.Score == 20 && player.Earned == 1 && player.Completion == "50%", t.Name + " profile");
             record[24] = 0;
             Check(PlayerRecord.EarnedIds(record) == null, "damaged profile");

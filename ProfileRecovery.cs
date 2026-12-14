@@ -74,7 +74,9 @@ internal sealed partial class ProfileRecovery
                 Warning = "Progress changed unexpectedly. Check your profile before playing again.";
                 return;
             }
-            Store.Save(State.Remember(report[title].Active.Remember(DateTimeOffset.UtcNow, report[title].OtherStamp)));
+            var scores = Gamerscore.Read(Store, State, profiles);
+            Store.Save(State.Remember(report[title].Active.Remember(DateTimeOffset.UtcNow, report[title].OtherStamp))
+                .WithScore(profiles.Name, scores));
             Backup(profiles, BackupReason.AfterPlay, required: title);
         }
         catch (Exception e) when (ProfileFiles.FileProblem(e))
@@ -219,6 +221,21 @@ internal sealed partial class ProfileRecovery
         Warning = null;
     }
 
+    // Explicit score-only sync. No save transaction, profile switch, or game files.
+    internal void ImportGamerscore(ProfileBackup preview, CancellationToken token)
+    {
+        var verified = ProfileArchive.Read(preview.Path, true, token);
+        string name = verified.Header.Name;
+        if (verified.Stamp != preview.Stamp || verified.Header.Scores == null ||
+            !PlayerProfiles.Discover(Store).Names.Contains(name, StringComparer.Ordinal))
+            throw new InvalidDataException("Check the profile name and choose the transfer again.");
+        var profiles = PlayerProfiles.Discover(Store, State with { Profile = name });
+        if (profiles.Name != name) throw new InvalidDataException("The local profile spelling changed.");
+        var score = Gamerscore.Read(Store, State, profiles).Import(verified.Header.Scores);
+        token.ThrowIfCancellationRequested();
+        Store.Save(State.WithScore(name, score));
+    }
+
     public void Restore(ProfileBackup preview, bool import, Title? only, bool controls, CancellationToken token)
     {
         EnsureIdle();
@@ -259,11 +276,13 @@ internal sealed partial class ProfileRecovery
             played[title.Id] = game.Played;
         }
         if (targets.Count == 0) throw new InvalidDataException("This backup does not contain the selected game.");
+        var scores = Gamerscore.Read(Store, State, profiles).Import(verified.Header.Scores);
         var reason = import ? BackupReason.BeforeImport : BackupReason.BeforeRestore;
         Backup(previous, reason, token);
         if (previous.Name != profiles.Name && targets.Keys.Any(t => ProfileFiles.Enumerate(t, profiles[t]).Count > 0))
             Backup(profiles, reason, token);
-        tx.Commit(() => Reconnected(name, targets, played), token, affected: name, titles: targets.Keys.Select(t => t.Id).ToArray());
+        tx.Commit(() => Reconnected(name, targets, played), token, affected: name,
+            titles: targets.Keys.Select(t => t.Id).ToArray(), scores: scores);
         Warning = null;
     }
 

@@ -43,6 +43,7 @@ dotnet build Tests/HaloReloaded.Tests.csproj -c Release -m:1 \
 tests=Tests/bin/Release/net8.0/HaloReloaded.Tests.dll
 dotnet "$tests" --check-mac
 dotnet "$tests" --check-mac-ui
+dotnet "$tests" --check-sync
 dotnet "$tests" --check-menu-ui
 python3 macos/release.py "${args[@]}"
 dotnet "$tests" --check-mac-images "$RUNNER_TEMP/mac-release" launcher
