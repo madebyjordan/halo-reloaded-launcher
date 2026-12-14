@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>1.4.0</Version>
+    <Product>Halo Reloaded</Product>
+    <Company>Halo Reloaded</Company>
+    <ApplicationIcon>Art/HaloReloaded.ico</ApplicationIcon>
+    <AssemblyName>HaloReloaded</AssemblyName>
+    <RootNamespace>HaloReloaded</RootNamespace>
+    <AvaloniaVersion>11.3.22</AvaloniaVersion>
+    <PublishAot>false</PublishAot>
+    <PublishTrimmed>false</PublishTrimmed>
+    <DefineConstants Condition="'$(PublishSingleFile)' == 'true'">$(DefineConstants);BUNDLED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Tests/**/*.cs" />
+    <InternalsVisibleTo Include="HaloReloaded.Tests" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <AvaloniaResource Include="Art/*" />
+    <EmbeddedResource Include="LICENSE" LogicalName="HaloReloaded.License" />
+    <EmbeddedResource Include="Art/halo3.svg" LogicalName="HaloReloaded.svg" />
+  </ItemGroup>
+</Project>

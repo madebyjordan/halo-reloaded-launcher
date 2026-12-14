@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Halo Reloaded — Launcher and installer design</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="preview">
+    <header class="tools" aria-label="Design preview controls">
+        <div class="switch" role="group" aria-label="Preview screen">
+            <button data-do="view" data-value="library">Launcher</button>
+            <button data-do="view" data-value="installer">Installer</button>
+        </div>
+        <div class="switch" role="group" aria-label="Preview platform">
+            <button data-do="platform" data-value="windows">
+                <svg viewBox="0 0 16 16"><path fill="currentColor" d="M0 2 6.4 1.1V7.4H0zM7.5 1 16 0V7.4H7.5zM0 8.5H6.4v6.4L0 14zM7.5 8.5H16V16l-8.5-1z"/></svg>
+                Windows
+            </button>
+            <button data-do="platform" data-value="linux">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="1" y="2" width="14" height="12" rx="2"/><path d="m4 5 3 3-3 3m4-1h4"/></svg>
+                Linux
+            </button>
+        </div>
+        <button data-do="reset" title="Reset preview" aria-label="Reset preview">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 8a7.2 7.2 0 1 1 .9 6M3 3.5V8h4.5"/></svg>
+        </button>
+    </header>
+    <main id="stage" aria-label="Halo Reloaded" data-game="halo3" tabindex="-1">
+        <div id="screen"></div>
+        <div id="overlay"></div>
+        <div id="notice" role="status" aria-live="polite"></div>
+    </main>
+    <footer class="caption">
+        <span>Interactive preview · Sample data only · No files changed</span>
+        <span id="hint"></span>
+    </footer>
+</div>
+<script src="plan.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,297 @@
+using System.Diagnostics;
+
+namespace HaloReloaded;
+
+internal enum Operation { Install, Update, Repair, Prepare, Maps }
+internal sealed record Job(Title Title, Operation Mode, string? Source = null, string? Mythic = null, Release? Target = null);
+internal sealed record Work(double Fraction, string Detail);
+
+internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameProcess processes)
+{
+    private int busy;
+    public LibraryStore Store { get; } = store;
+    public Library State => Store.Current;
+    public PlayerProfiles Profiles { get; private set; } = store.LoadProfiles();
+    public ProfileRecovery Recovery { get; } = new(store);
+    public bool Busy => Volatile.Read(ref busy) != 0;
+    private static bool Windows => OperatingSystem.IsWindows();
+
+    public void RefreshProfiles() => Profiles = Store.LoadProfiles();
+
+    public async Task ProfileTask(Action<ProfileRecovery, PlayerProfiles, CancellationToken> task, CancellationToken token,
+        bool refresh = true)
+    {
+        if (Interlocked.Exchange(ref busy, 1) != 0) throw new InvalidOperationException("Another task is running.");
+        try
+        {
+            await Task.Run(() => task(Recovery, Profiles, token), token);
+            if (refresh) RefreshProfiles();
+        }
+        finally { Volatile.Write(ref busy, 0); }
+    }
+
+    public void SelectProfile(string name)
+    {
+        if (Busy) throw new InvalidOperationException("Wait for the current task to finish.");
+        name = name.Trim();
+        if (!PlayerProfiles.ValidName(name))
+            throw new InvalidDataException("Start with a letter. Use up to 15 letters, digits and single spaces.");
+        name = Profiles.Canonical(name);
+        var known = State.KnownProfiles.Append(State.Profile).Append(name)
+            .OfType<string>().Where(tag => tag != PlayerProfiles.Default)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        Store.Save(State with { Profile = name, KnownProfiles = known });
+        RefreshProfiles();
+    }
+
+    public async Task<Release> Latest(Title t, CancellationToken token)
+    {
+        Store.Platform.Require(t);
+        if (State.Offline) throw new InvalidOperationException("Go online to check for updates.");
+        return await packages.Find(t, State[t].Beta, null, token);
+    }
+
+    public void Link(Title t, string path)
+    {
+        if (State[t].Install != null || Busy) throw new InvalidOperationException("Remove the current installation first.");
+        var game = Store.Link(t, path);
+        var slot = Store.LinkedSlot(t, State[t], game) with { Previous = null };
+        Store.Save(State.With(t, slot) with { Selected = t.Id });
+        RefreshProfiles();
+    }
+
+    public void Remove(Title t)
+    {
+        Store.Platform.Require(t);
+        if (Busy) throw new InvalidOperationException("Wait for the current task to finish.");
+        var slot = State[t];
+        if (slot.Install is not { } game) return;
+        using var macLock = game.Managed ? Store.LockMacGame() : null;
+        Store.Change(t, s => s with { Install = null, Previous = null });
+        RefreshProfiles();
+        InstallTransaction.Retire(t, game);
+        if (slot.Previous != null) InstallTransaction.Retire(t, slot.Previous);
+    }
+
+    public void Rollback(Title t)
+    {
+        Store.Platform.Require(t);
+        if (Busy) throw new InvalidOperationException("Wait for the current task to finish.");
+        var slot = State[t];
+        if (slot.Previous is not { } old || slot.Install is not { } active || (!old.Managed && !active.Managed) ||
+            !File.Exists(old.Entry)) throw new InvalidOperationException("The previous version is unavailable.");
+        using var macLock = Store.LockMacGame();
+        Store.Change(t, s => s with
+        {
+            Install = !old.Managed || !active.Managed ? old :
+                old with { Disc = active.Disc, Mythic = active.Mythic, NeedsSetup = false },
+            Previous = active
+        });
+    }
+
+    public async Task Run(Job job, Action<Work> progress, CancellationToken token)
+    {
+        if (Interlocked.Exchange(ref busy, 1) != 0) throw new InvalidOperationException("Another task is running.");
+        try
+        {
+            await Task.Run(() => RunWorker(job, progress, token), token);
+            RefreshProfiles();
+        }
+        finally { Volatile.Write(ref busy, 0); }
+    }
+
+    private async Task RunWorker(Job job, Action<Work> progress, CancellationToken token)
+    {
+        var t = job.Title;
+        Store.Platform.Require(t);
+        var slot = State[t];
+        var installed = slot.Install;
+        bool initial = job.Mode == Operation.Install;
+        bool update = job.Mode == Operation.Update;
+        if (initial != (installed == null)) throw new InvalidOperationException("The installation has changed. Try again.");
+        if (Recovery.Interrupted || Store.NeedsLibraryRecovery)
+            throw new InvalidOperationException("Finish profile recovery first.");
+        if (installed is { Managed: false } && !update)
+        {
+            if (job.Mode is not (Operation.Prepare or Operation.Repair))
+                throw new InvalidOperationException("This installation is managed externally.");
+            var disc = job.Source ?? Store.Paths(t, installed).SavedDisc(t, installed);
+            bool prepare = t == Title.Odst && job.Mode == Operation.Prepare && disc != null;
+            var cmd = Store.IsMac ? MacGame.Launch(installed, Profiles[t], setup: true) :
+                prepare ? Command.Prepare(t, installed, t.RequireDisc(disc!), "", Profiles[t]) :
+                Command.Maintenance(t, installed, Profiles[t]);
+            progress(new(0, prepare ? "Preparing the existing disc" : "Complete setup in the game window"));
+            // The external window owns its Cancel and Play buttons. It can be hosting
+            // a running game, so cancellation must never kill that process tree.
+            var result = await processes.Run(cmd, (f, msg) => progress(new(f, msg)),
+                prepare ? token : CancellationToken.None);
+            result.RequireSuccess($"Unable to prepare {t.Name}.");
+            var paths = Store.Paths(t, installed);
+            if (!prepare) disc = paths.SavedDisc(t, installed with { Disc = null }) ?? disc;
+            bool needsSetup = !prepare && t == Title.Odst && disc != null && !File.Exists(Path.Combine(paths.Data, "setup.ready"));
+            Store.Change(t, s => s with { Install = installed with { NeedsSetup = needsSetup, Disc = disc } });
+            progress(new(1, "Ready"));
+            return;
+        }
+        var pathsForGame = Store.Paths(t, installed);
+        var source = job.Source ?? installed?.Disc;
+        if (update && installed is { Managed: false })
+            source = pathsForGame.SavedDisc(t, installed) ?? source;
+        bool iso = !update && source != null && File.Exists(source) && source.EndsWith(".iso", StringComparison.OrdinalIgnoreCase);
+        var mythic = job.Mythic ?? (Store.IsMac && !update && pathsForGame.HasMaps ? null : installed?.Mythic);
+        if (mythic != null && t != Title.Halo3) throw new InvalidDataException("Disc 2 supplies Halo 3 multiplayer maps.");
+        if (job.Mode == Operation.Maps && mythic == null) throw new InvalidDataException("Choose an ODST Disc 2 ISO.");
+        if (!update && !iso) t.RequireDisc(source ?? "");
+        long discBytes = iso ? DiscMedia.Require(source!, t) : 0;
+        long mapBytes = 0;
+        if (!update && mythic != null)
+        {
+            if (!File.Exists(mythic) || !mythic.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Choose your ODST Disc 2 image again to keep your multiplayer maps.");
+            mapBytes = DiscMedia.Require(mythic, t, true);
+        }
+
+        bool replace = initial || update || (job.Mode == Operation.Repair && !State.Offline);
+        if (replace && State.Offline) throw new InvalidOperationException("Go online to download this game.");
+        if (!replace && !File.Exists(installed!.Entry)) throw new IOException("Go online to restore the missing program.");
+        string root = State.Root;
+        string detail = t.Name;
+        int last = -1;
+        void Report(double amount, string message)
+        {
+            int percent = (int)Math.Clamp(amount * 100, 0, 100);
+            if (percent == last && detail == message) return;
+            last = percent;
+            detail = message;
+            progress(new(Math.Clamp(amount, 0, 1), message));
+        }
+        Report(0, "Checking game files");
+        using var macLock = Store.LockMacGame();
+        if ((update || job.Mode == Operation.Repair) && State.AutomaticProfileBackups)
+        {
+            Report(0, "Backing up player profiles");
+            Recovery.BeforeMaintenance(t, update ? BackupReason.GameUpdate : BackupReason.GameRepair, token);
+        }
+        Release? release = null;
+        if (replace)
+        {
+            if (job.Mode == Operation.Repair)
+                release = await packages.Find(t, Tag.Parse(installed!.Version)?.IsBeta == true, installed.Version, token);
+            else
+            {
+                try { release = job.Target ?? await Latest(t, token); }
+                catch (NoStableMacGame) when (initial && Store.IsMac && !slot.Beta)
+                {
+                    // A new platform may have betas before its first stable release.
+                    // Offer a real, verified listing without changing the user's channel.
+                    release = await packages.Find(t, true, null, token);
+                    if (Tag.Parse(release.Version)?.Beta >= 0) throw new MacBetaAvailable(release);
+                }
+            }
+            if (release.Title != t || (update && !release.OfferedFor(slot)) ||
+                (initial && Tag.Parse(release.Version)?.IsBeta != slot.Beta))
+                throw new InvalidOperationException("Check for updates again before installing.");
+        }
+        token.ThrowIfCancellationRequested();
+        // Reserve space for the unpacked program on the library volume and for setup
+        // output next to the profiles. The archive remains in staging until activation.
+        CheckSpace((root, discBytes + (replace ? 160L << 20 : 0)),
+            (update ? Store.Paths(t).Data : pathsForGame.Data, mapBytes + (release?.Size ?? 0) + (update ? 0 : 256L << 20)));
+        using var tx = InstallTransaction.Begin(Store, t, root, replace, iso, programOnly: update);
+        string program = replace ? tx.ProgramDir : installed!.Directory;
+        var next = new Installation(Path.Combine(program, Store.Platform.Entry(t)), release?.Version ?? installed!.Version,
+            true, iso ? tx.DiscDir : source, mythic, LinkedPaths: installed?.Managed == false ? pathsForGame : installed?.LinkedPaths);
+        if (release != null)
+        {
+            Report(.01, "Downloading " + t.Name);
+            await packages.Fetch(release, tx.Archive, f => Report(.01 + f * (update ? .80 : .22), "Downloading " + t.Name), token);
+            Report(update ? .83 : .24, "Opening verified package");
+            packages.Unpack(release, tx.Archive, program, Store.Platform, token);
+            tx.RecordProgram();
+        }
+
+        // The games themselves check the prepared data ABI at Play. A program-only update
+        // must remain possible with the original image on a disconnected drive.
+        if (!update)
+        {
+            if (iso)
+            {
+                Report(.26, "Extracting disc");
+                var extract = Store.IsMac ? new Command(MacGame.Tool(program, "xiso"), ["extract", "--progress", source!, tx.DiscDir])
+                    : Command.Extract(t, program, source!, tx.DiscDir);
+                var extracted = await processes.Run(extract,
+                    (f, _) => Report(.26 + .37 * f, "Extracting disc"), token);
+                extracted.RequireSuccess($"Choose a valid {t.Media} image.");
+            }
+            string folder = t.RequireDisc(next.Disc!);
+            if (!Store.IsMac && t == Title.Halo3 && mythic == null && pathsForGame.HasMaps)
+                throw new InvalidDataException("Choose the original Disc 2 image so setup can keep the installed maps.");
+            double start = iso ? .64 : replace ? .26 : .02;
+            Report(start, "Preparing " + t.Name);
+            var setup = Store.IsMac ? MacGame.Launch(next, Profiles[t], tx.Prepared, folder)
+                : Command.Prepare(t, next, folder, tx.Prepared, Profiles[t]);
+            var result = await processes.Run(setup,
+                (f, msg) => Report(start + (.98 - start) * f, msg), token);
+            result.RequireSuccess($"Could not prepare {t.Name}.");
+        }
+        token.ThrowIfCancellationRequested();
+        Report(.99, "Saving installation");
+        tx.Activate(next with { NeedsSetup = update && (installed!.NeedsSetup || next.Disc == null) }, !update);
+        Report(1, "Ready");
+    }
+
+    private static void CheckSpace(params (string Path, long Bytes)[] folders)
+    {
+        var drives = DriveInfo.GetDrives();
+        var required = new List<(string Drive, long Bytes)>();
+        foreach (var (path, bytes) in folders)
+        {
+            if (bytes == 0) continue;
+            Directory.CreateDirectory(path);
+            string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
+            var drive = drives.Where(d => canonical.StartsWith(d.Name, Windows
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).MaxBy(d => d.Name.Length);
+            if (drive != null && drive.IsReady) required.Add((drive.Name, bytes));
+        }
+        RequireSpace(required, drive => new DriveInfo(drive).AvailableFreeSpace);
+    }
+
+    internal static void RequireSpace(IEnumerable<(string Drive, long Bytes)> folders, Func<string, long> available)
+    {
+        foreach (var volume in folders.GroupBy(f => f.Drive))
+        {
+            long missing = volume.Sum(f => f.Bytes) - available(volume.Key);
+            if (missing > 0)
+                throw new IOException($"Free about {Math.Ceiling(missing / 1048576d):N0} more MB on {volume.Key} before installing.");
+        }
+    }
+
+    public async Task<RunResult> Play(Title t)
+    {
+        Store.Platform.Require(t);
+        if (Interlocked.Exchange(ref busy, 1) != 0) throw new InvalidOperationException("Another task is running.");
+        try
+        {
+            var slot = State[t];
+            var game = slot.Install ?? throw new InvalidOperationException("Install this game first.");
+            if (game.NeedsSetup || (game.Managed && !t.ValidDisc(game.Disc)))
+                return new(78, "Select the original disc folder or prepare the game again.");
+            RefreshProfiles();
+            await Task.Run(() => Recovery.BeforePlay(Profiles, t));
+            var command = Store.IsMac ? MacGame.Launch(game, Profiles[t]) : Command.Play(t, game, Profiles[t]);
+            var stopwatch = Stopwatch.StartNew();
+            var result = await processes.Run(command, null, CancellationToken.None);
+            stopwatch.Stop();
+            if (result.ExitCode == 78)
+                Store.Change(t, s => s with { Install = game with { NeedsSetup = true } });
+            else if (result.ExitCode == 0)
+            {
+                Store.Change(t, s => s with { Seconds = s.Seconds + (long)stopwatch.Elapsed.TotalSeconds });
+                await Task.Run(() => Recovery.AfterPlay(Profiles, t));
+            }
+            RefreshProfiles();
+            return result;
+        }
+        finally { Volatile.Write(ref busy, 0); }
+    }
+}
