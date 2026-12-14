@@ -16,7 +16,8 @@ permissions:
 
 concurrency:
   group: launcher-${{ inputs.publish && 'publish' || github.ref }}
-  cancel-in-progress: false
+  # A newer revision can replace its own test build. Publishing has a separate, serialized group.
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'

@@ -27,6 +27,11 @@ def run(*args, **kwargs):
     subprocess.run([str(arg) for arg in args], check=True, **kwargs)
 
 
+def verify_arch(binary, cpu):
+    # Apple lipo treats everything after -verify_arch as architecture names.
+    run("lipo", binary, "-verify_arch", cpu)
+
+
 def digest(path):
     h = hashlib.sha256()
     with path.open("rb") as stream:
@@ -99,7 +104,7 @@ def publish_runtime(args, arch, folder, identity):
     (folder / "HaloReloaded").unlink()
     check_runtime(folder, arch)
     for binary in sorted(folder.rglob("*.dylib")):
-        run("lipo", "-verify_arch", arch, binary)
+        verify_arch(binary, arch)
         sign(binary, identity)
 
 
@@ -156,12 +161,12 @@ def verify_bundle(app):
         raise ValueError(f"Unexpected app metadata in {app.name}")
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
     for cpu in ARCHES:
-        run("lipo", "-verify_arch", cpu, app / "Contents/MacOS/HaloReloaded")
+        verify_arch(app / "Contents/MacOS/HaloReloaded", cpu)
         runtime = app / "Contents/Resources/Runtime" / cpu
         check_runtime(runtime, cpu)
         for filename in RUNTIME_FILES:
             if filename.endswith(".dylib"):
-                run("lipo", "-verify_arch", cpu, runtime / filename)
+                verify_arch(runtime / filename, cpu)
     for file in app.rglob("*"):
         if file.suffix.lower() in {".map", ".iso", ".xex", ".pe", ".pack", ".bik"}:
             raise ValueError(f"Player-supplied content is not permitted in a release: {file.name}")

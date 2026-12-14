@@ -81,12 +81,14 @@ class MacReleaseTests(unittest.TestCase):
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         with patch.object(release, "run") as commands:
             release.verify_bundle(app)
-            # Apple's lipo on the build Mac rejects two CPUs in the same invocation.
-            self.assertTrue(all(len(c.args) == 4 for c in commands.call_args_list if c.args[0] == "lipo"))
+            # The hosted Xcode toolchain parses every trailing argument as a CPU.
+            checks = [c.args for c in commands.call_args_list if c.args[0] == "lipo"]
+            self.assertTrue(all(len(args) == 4 and args[2] == "-verify_arch" and args[3] in release.ARCHES
+                                for args in checks))
             for cpu in release.ARCHES:
-                commands.assert_any_call("lipo", "-verify_arch", cpu, app / "Contents/MacOS/HaloReloaded")
+                commands.assert_any_call("lipo", app / "Contents/MacOS/HaloReloaded", "-verify_arch", cpu)
                 runtime = app / "Contents/Resources/Runtime" / cpu
-                commands.assert_any_call("lipo", "-verify_arch", cpu, runtime / "libhostfxr.dylib")
+                commands.assert_any_call("lipo", runtime / "libhostfxr.dylib", "-verify_arch", cpu)
                 skia = runtime / "libSkiaSharp.dylib"
                 skia.write_bytes(b"")
                 with self.assertRaisesRegex(ValueError, cpu):
