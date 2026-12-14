@@ -184,7 +184,19 @@ dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-releases
 
 The default suite uses temporary fixtures and a test child process. Clear any custom `HALO3_DATA` or `ODST_DATA` environment variables before testing portable discovery. The headless suite drives the real controls with software rendering, including cancellation and player switching. The profile suite checks recovery, backup rotation, interrupted writes, conflicting copies, portable imports and consent before replacing files. `--check-linked-updates` runs the isolated linked-game tests. `--check-game-offers` compares the current library with the live feeds without downloading any game or changing the library. The optional release check downloads and validates both platforms' packages sequentially and never executes a downloaded tool.
 
-With both `halo-3` and `odst-reloaded` checkouts next to this repository, run `python Tests/test_standalone_linux.py` under Linux or with Git Bash available on Windows. Run `.\Tests\Test-StandaloneWindows.ps1` from Windows PowerShell. The two handoff suites substitute local responses and record process arguments. They leave the installed launcher and game libraries untouched.
+The optional standalone handoff tests use local checkouts of the two games with the Halo Reloaded upgrade action. They use `halo-3-reloaded` (or `halo-3`) and `odst-reloaded` next to this repository by default. To specify other locations, use these commands with the actual paths.
+
+```sh
+# Linux or Windows with Git Bash
+python Tests/test_standalone_linux.py --halo3 ../halo-3-reloaded --odst ../odst-reloaded
+```
+
+```powershell
+# Windows PowerShell
+.\Tests\Test-StandaloneWindows.ps1 -Halo3Root ..\halo-3-reloaded -OdstRoot ..\odst-reloaded
+```
+
+The handoff tests use local responses and record process arguments. They leave the installed launcher and game libraries untouched. Use `node design/check.cjs` to exercise the offline preview without either game repository.
 
 For Mac checks, use `--check-mac` and `--check-mac-ui` with the test executable. On a Mac, `--check-mac-images /path/to/output launcher` also exercises a copied launcher update and rollback. Replace `launcher` with the full game tag to verify both game images from the same folder. See [Mac releases](macos/README.md) for signing, notarization and CI.
 

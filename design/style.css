@@ -154,7 +154,7 @@ svg { display: block; flex-shrink: 0; }
 }
 #stage[data-game="odst"]:not(.setup) .menu { color: #adbeafb3; }
 .refresh {
-    position: absolute; bottom: 11.13cqw; right: 0; width: 3.75cqw; height: 3.75cqw;
+    position: absolute; bottom: 11.29cqw; right: 0; width: 3.75cqw; height: 3.75cqw;
     display: grid; place-items: center; color: #839ba6; background: currentColor;
     font-size: 2.55cqw; line-height: 1; isolation: isolate;
     clip-path: polygon(18% 0,100% 0,100% 82%,82% 100%,0 100%,0 18%);
@@ -166,12 +166,12 @@ svg { display: block; flex-shrink: 0; }
 .menu-content { position: absolute; top: 28.6%; left: 37.5%; width: 52.03%; color: #a8c1e1; font-size: 1.45cqw; }
 .menu-content h2 { height: 5cqw; margin: 0; font-size: 2.95cqw; font-weight: 450; color: white; }
 .menu-content h2:not(:first-child) { margin-top: 2.02cqw; }
-.menu-content .row { height: 3.91cqw; margin-bottom: 1.875cqw; padding: 0; border: 0; }
+.menu-content .row { justify-content: space-between; height: 3.91cqw; margin-bottom: 1.875cqw; padding: 0; border: 0; }
 .menu-content .row > span:last-child { display: flex; align-items: center; max-width: 64%; }
 .menu-content .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 1.5cqw; }
 .menu-content .toggle { flex-shrink: 0; padding: 0 1.25cqw; height: 3.91cqw; background: #1c2528; border: 1px solid #2e3639; color: var(--theme); }
 .menu-content .toggle[aria-pressed="true"] { background: rgb(var(--rgb), .55); color: white; }
-.menu-content .option { width: 100%; height: 3.45cqw; margin-bottom: .55cqw; padding: 0 1cqw; }
+.menu-content .option { min-height: 0; width: 100%; height: 3.45cqw; margin-bottom: .55cqw; padding: 0 1cqw; }
 .menu-footer { position: absolute; display: grid; gap: .7cqw; justify-items: start; bottom: 4%; left: var(--edge); }
 .menu-footer .text-link { color: var(--theme); font-size: 1.6cqw; }
 .player-picker { position: absolute; inset: 27% 0 6%; display: flex; align-items: center; flex-direction: column; }
@@ -279,7 +279,7 @@ svg { display: block; flex-shrink: 0; }
     font-size: 1.32cqw;
     letter-spacing: .01em;
     height: 4.27cqw;
-    width: 22.62cqw;
+    width: 19.75cqw;
 }
 #stage .update:hover, #stage .update:focus-visible { color: #000; }
 .update:hover::before, .update:focus-visible::before { background: #ffca5d; }

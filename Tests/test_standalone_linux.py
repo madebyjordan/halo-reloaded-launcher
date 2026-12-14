@@ -1,11 +1,12 @@
 """Exercise both AppRun handoffs without a network, user library, game or desktop."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2] / "halo-3"
+PROJECTS = Path(__file__).resolve().parents[2]
 BASH = os.environ.get("BASH_EXE", r"C:\Program Files\Git\bin\bash.exe" if os.name == "nt" else "bash")
 BUNDLE = b"""#!/usr/bin/env bash
 set -eu
@@ -25,7 +26,7 @@ echo imported >> "$HOME/events"
 """
 CURL = """#!/usr/bin/env bash
 set -eu
-base='https://github.com/madebyjordan/halo-3-reloaded/releases/download/halo-reloaded/HaloReloaded-Linux-x86_64.run'
+base='https://github.com/madebyjordan/halo-reloaded-launcher/releases/download/halo-reloaded/HaloReloaded-Linux-x86_64.run'
 case "${!#}" in
     "$base.update") echo pointer >> "$HOME/events"; cat "$HOME/pointer" ;;
     "$base")
@@ -97,9 +98,14 @@ def check(base, game, image, launcher, case):
 
 
 if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    halo3 = PROJECTS / "halo-3-reloaded"
+    cli.add_argument("--halo3", type=Path, default=halo3 if halo3.exists() else PROJECTS / "halo-3")
+    cli.add_argument("--odst", type=Path, default=PROJECTS / "odst-reloaded")
+    args = cli.parse_args()
     for project, name, appimage, binary in [
-        (ROOT, "halo3", "Halo3-x86_64.AppImage", "halo3-launcher"),
-        (ROOT.parent / "odst-reloaded", "odst", "Halo3ODST-x86_64.AppImage", "halo3-odst-launcher"),
+        (args.halo3, "halo3", "Halo3-x86_64.AppImage", "halo3-launcher"),
+        (args.odst, "odst", "Halo3ODST-x86_64.AppImage", "halo3-odst-launcher"),
     ]:
         for scenario in ("accept", "extracted", "installed", "direct", "managed", "malformed",
                          "oversize", "old", "corrupt", "interrupted", "bad-package"):

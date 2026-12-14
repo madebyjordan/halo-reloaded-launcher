@@ -18,7 +18,7 @@
     };
     const icon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
         aria-hidden="true"><path d="${icons[id]}"/></svg>`;
-    let page, optionsByPlatform;
+    let page, playerReturn, optionsByPlatform;
     const prefs = () => optionsByPlatform[platform];
     const points = name => name === 'Player One' ? 180 : name === 'Pilot' ? 20 : 0;
     function header() {
@@ -273,6 +273,7 @@
         }, 110);
     }
     function install() {
+        page = null;
         const { main, other, sources, mythic, root } = setup;
         if (!sources[main]) return chooseSource(main);
         if (offline && sources[main].kind !== 'link') {
@@ -458,6 +459,7 @@
         }).join('')}</div>`, 'Halo Reloaded');
     }
     function runJob(update) {
+        page = null;
         updating = update;
         const entry = current();
         const name = games[active].name;
@@ -501,6 +503,7 @@
             return render();
         }
         if (action === 'stop-install') {
+            page = null;
             stopProgress();
             updating = false;
             const saved = setup?.finished[0];
@@ -516,7 +519,7 @@
         case 'select': active = value; if (!current()) return beginSetup(active); render(); $('.active .game-name').focus({ preventScroll: true }); return;
         case 'play': return play();
         case 'menu': page = 'General'; break;
-        case 'close-menu': page = null; break;
+        case 'close-menu': page = page === 'Players' ? playerReturn : null; break;
         case 'tab': page = value; break;
         case 'branch': {
             const [id, branch] = value.split('/');
@@ -525,7 +528,10 @@
             break;
         }
         case 'auto': prefs().automatic = value === 'On'; prefs().checked = {}; break;
-        case 'profile': page = 'Players'; break;
+        case 'profile':
+            if (page !== 'Players') playerReturn = page;
+            page = 'Players';
+            break;
         case 'edit-player': return profile();
         case 'use-player': prefs().player = prefs().players[Number(value)]; page = null; break;
         case 'create-player':
@@ -545,7 +551,9 @@
         case 'check-one': return checkUpdates(value);
         case 'manage': return manage();
         case 'manage-title': page = null; active = value; render(); return settings();
-        case 'settings': return settings();
+        case 'settings':
+            if (page) { page = null; render(); }
+            return settings();
         case 'save':
             for (const select of overlay.querySelectorAll('select')) {
                 if (select.name === 'channel') prefs().branches[active] = select.value;
@@ -553,7 +561,9 @@
             }
             render();
             return announce(games[active].name + ' settings saved');
-        case 'options': return installOptions();
+        case 'options':
+            if (page) { page = null; render(); }
+            return installOptions();
         case 'switch-game': return beginSetup(value, true);
         case 'maps': return chooseMaps();
         case 'toggle-maps': setup.mythic = !setup.mythic; break;

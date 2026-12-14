@@ -1,5 +1,9 @@
 # Offline contract test. Load only the handoff functions, with an in-memory HTTP
 # response and a process recorder. Never execute or install a downloaded file.
+param(
+    [string]$Halo3Root = (Join-Path $PSScriptRoot '..\..\halo-3-reloaded'),
+    [string]$OdstRoot = (Join-Path $PSScriptRoot '..\..\odst-reloaded')
+)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
 Add-Type -ReferencedAssemblies System.Net.Http -TypeDefinition @'
@@ -13,7 +17,7 @@ public sealed class LauncherTestFeed : HttpMessageHandler {
     public byte[] Bundle;
     public int Requests;
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) {
-        const string url = "https://github.com/madebyjordan/halo-3-reloaded/releases/download/halo-reloaded/HaloReloaded-Setup.exe";
+        const string url = "https://github.com/madebyjordan/halo-reloaded-launcher/releases/download/halo-reloaded/HaloReloaded-Setup.exe";
         var reply = new HttpResponseMessage(HttpStatusCode.OK);
         reply.RequestMessage = request;
         Requests++;
@@ -32,7 +36,9 @@ function Start-LauncherHandoff([string]$Path, [string]$Arguments) {
     if ($Case -eq 'bad-package') { throw 'Simulated smoke test failure' }
 }
 
-$Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\halo-3'))
+if (-not $PSBoundParameters.ContainsKey('Halo3Root') -and -not (Test-Path -LiteralPath $Halo3Root)) {
+    $Halo3Root = Join-Path $PSScriptRoot '..\..\halo-3'
+}
 $Parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $Fixture = Join-Path $Parent ('Halo & ODST ' + [Guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($Fixture)
@@ -42,8 +48,8 @@ try {
     $InstallDir = Join-Path $Fixture 'Standalone (test)'
     $null = [IO.Directory]::CreateDirectory($InstallDir)
     foreach ($Key in 'halo3', 'odst') {
-        $Repo = if ($Key -eq 'halo3') { $Root } else { Join-Path (Split-Path $Root) 'odst-reloaded' }
-        $Source = Join-Path $Repo 'port\packaging\update-windows.ps1'
+        $Repo = if ($Key -eq 'halo3') { $Halo3Root } else { $OdstRoot }
+        $Source = (Resolve-Path -LiteralPath (Join-Path $Repo 'port\packaging\update-windows.ps1')).Path
         $Errors = $Tokens = $null
         $Ast = [Management.Automation.Language.Parser]::ParseFile($Source, [ref]$Tokens, [ref]$Errors)
         if ($Errors) { throw $Errors[0] }

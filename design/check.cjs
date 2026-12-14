@@ -99,6 +99,60 @@ assert.equal(completion(33, 79), '42%');
 assert.equal(completion(3, 47), '6%');
 assert.equal(completion(0, 0), '—');
 assert.equal(completion(33, 29), '—');
+// Drive the preview's real event handlers with an in-memory document. No browser or game is started.
+function checkMenu(platform) {
+    const listeners = {};
+    const elements = new Map();
+    function field(selector) {
+        if (!elements.has(selector)) elements.set(selector, {
+            innerHTML: '', dataset: {}, classList: { toggle() {} }, focus() {},
+            replaceChildren() { this.innerHTML = ''; }
+        });
+        return elements.get(selector);
+    }
+    const document = {
+        querySelector: field, querySelectorAll: () => [],
+        addEventListener(name, handler) { listeners[name] = handler; }
+    };
+    const script = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    require('node:vm').runInNewContext(script, {
+        document, Reloaded: require('./plan.js'), clearTimeout() {}, clearInterval() {}, setTimeout() {}
+    });
+    const screen = field('#screen');
+    const overlay = field('#overlay');
+    const click = (action, value = '') => {
+        const view = overlay.innerHTML || screen.innerHTML;
+        assert.ok(view.includes('data-do="' + action + '"' + (value ? ' data-value="' + value + '"' : '')),
+            'Missing ' + action + ' ' + value);
+        listeners.click({ target: { closest: () => ({ dataset: { do: action, value } }) } });
+    };
+    const key = key => listeners.keydown({ key, preventDefault() {} });
+    listeners.click({ target: { closest: () => ({ dataset: { do: 'platform', value: platform } }) } });
+    click('menu');
+    click('branch', 'halo3/Beta');
+    click('auto', 'Off');
+    click('location');
+    click('use-location', '1');
+    assert.ok(screen.innerHTML.includes(platforms[platform].alternate));
+    key('ArrowDown');
+    click('profile');
+    key('Escape');
+    click('profile');
+    click('use-player', '1');
+    assert.ok(screen.innerHTML.includes('Pilot'));
+    assert.ok(!screen.innerHTML.includes('data-do="update"'));
+    click('check-one', 'halo3');
+    assert.ok(overlay.innerHTML.includes('Beta') && !overlay.innerHTML.includes('ODST'));
+    key('Escape');
+    click('menu');
+    click('tab', 'Games');
+    assert.match(screen.innerHTML, /data-value="odst\/Stable" aria-pressed="true"/);
+    click('tab', 'Help');
+    click('network');
+    click('close-menu');
+    assert.match(screen.innerHTML, /aria-label="Check for updates" disabled/);
+}
+for (const platform of Object.keys(platforms)) checkMenu(platform);
 const html = require('./bundle.cjs')();
 assert.equal((html.match(/data:image\/png;base64,/g) || []).length, 5);
 assert.equal((html.match(/data:image\/jpeg;base64,/g) || []).length, 2);
