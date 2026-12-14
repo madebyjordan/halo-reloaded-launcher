@@ -7,6 +7,7 @@ from pathlib import Path
 import plistlib
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -33,6 +34,23 @@ class MacReleaseTests(unittest.TestCase):
     def test_notarize_requires_identity(self):
         with patch.dict(os.environ, {"SIGN_IDENTITY": "-"}), self.assertRaises(SystemExit):
             self.cli("--notarize")
+
+    def test_sign_createdump_in_both_dotnet_runtimes(self):
+        args = SimpleNamespace(dotnet="dotnet", offline=False)
+        for cpu in release.ARCHES:
+            with self.subTest(cpu=cpu), patch.object(release, "run") as commands:
+                runtime = self.base / cpu
+                runtime.mkdir()
+                for name in (*release.RUNTIME_FILES, "HaloReloaded", "createdump"):
+                    (runtime / name).write_bytes(b"test")
+                release.publish_runtime(args, cpu, runtime, "test identity")
+                self.assertFalse((runtime / "HaloReloaded").exists())
+                for name in ("createdump", "libhostfxr.dylib"):
+                    commands.assert_any_call("lipo", runtime / name, "-verify_arch", cpu)
+                    commands.assert_any_call("codesign", "--force", "--sign", "test identity",
+                                             "--timestamp", "--options", "runtime", runtime / name)
+                self.assertFalse(any(c.args[0] == "codesign" and c.args[-1].suffix == ".dll"
+                                     for c in commands.call_args_list))
 
     def test_no_overwrite(self):
         self.output.mkdir()
@@ -76,7 +94,7 @@ class MacReleaseTests(unittest.TestCase):
         for cpu in release.ARCHES:
             runtime = app / "Contents/Resources/Runtime" / cpu
             runtime.mkdir(parents=True)
-            for name in release.RUNTIME_FILES:
+            for name in (*release.RUNTIME_FILES, "createdump"):
                 (runtime / name).write_bytes(b"test")
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         with patch.object(release, "run") as commands:
@@ -89,6 +107,9 @@ class MacReleaseTests(unittest.TestCase):
                 commands.assert_any_call("lipo", app / "Contents/MacOS/HaloReloaded", "-verify_arch", cpu)
                 runtime = app / "Contents/Resources/Runtime" / cpu
                 commands.assert_any_call("lipo", runtime / "libhostfxr.dylib", "-verify_arch", cpu)
+                commands.assert_any_call("lipo", runtime / "createdump", "-verify_arch", cpu)
+                commands.assert_any_call("codesign", "--verify", "--strict", "--all-architectures",
+                                         runtime / "createdump")
                 skia = runtime / "libSkiaSharp.dylib"
                 skia.write_bytes(b"")
                 with self.assertRaisesRegex(ValueError, cpu):

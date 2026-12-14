@@ -88,6 +88,16 @@ def check_runtime(folder, arch):
             raise ValueError(f"The {arch} runtime is missing {filename}")
 
 
+def runtime_binaries(folder):
+    # .NET ships createdump as a native executable without a .dylib suffix.
+    # Apple checks its signature separately even inside Contents/Resources.
+    for binary in sorted(folder.rglob("*")):
+        if binary.name == "createdump" or binary.suffix == ".dylib":
+            if binary.is_symlink() or not binary.is_file():
+                raise ValueError(f"Invalid native runtime file: {binary.name}")
+            yield binary
+
+
 def publish_runtime(args, arch, folder, identity):
     env = dict(os.environ, DOTNET_PROCESSOR_COUNT="1", MSBUILDDISABLENODEREUSE="1",
                DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER="1",
@@ -99,11 +109,10 @@ def publish_runtime(args, arch, folder, identity):
         flags += [f"-p:RestoreSources={cache}", "-p:NuGetAudit=false"]
     run(args.dotnet, "publish", "HaloReloaded.csproj", "-c", "Release", "-r", ARCHES[arch],
         "--self-contained", "true", "-o", folder, *flags, env=env, cwd=LAUNCHER)
-    # The universal host is the only executable. Keep each runtime's private
-    # managed assemblies and native libraries together, including ReadyToRun code.
+    # The universal host replaces the per-architecture launcher executables.
     (folder / "HaloReloaded").unlink()
     check_runtime(folder, arch)
-    for binary in sorted(folder.rglob("*.dylib")):
+    for binary in runtime_binaries(folder):
         verify_arch(binary, arch)
         sign(binary, identity)
 
@@ -164,9 +173,9 @@ def verify_bundle(app):
         verify_arch(app / "Contents/MacOS/HaloReloaded", cpu)
         runtime = app / "Contents/Resources/Runtime" / cpu
         check_runtime(runtime, cpu)
-        for filename in RUNTIME_FILES:
-            if filename.endswith(".dylib"):
-                verify_arch(runtime / filename, cpu)
+        for binary in runtime_binaries(runtime):
+            verify_arch(binary, cpu)
+            run("codesign", "--verify", "--strict", "--all-architectures", binary)
     for file in app.rglob("*"):
         if file.suffix.lower() in {".map", ".iso", ".xex", ".pe", ".pack", ".bik"}:
             raise ValueError(f"Player-supplied content is not permitted in a release: {file.name}")
