@@ -139,8 +139,8 @@ internal static partial class Tests
         Check(pair.State.Halo3.Install!.Managed && !pair.State.Odst.Install!.Managed && jobs.Called.Count == 0,
             "update a linked game from Reloaded without executing a game");
         Press("Settings");
-        Press("Switch back to v1.2.3");
-        Press("Switch version");
+        Press("Use original game installation");
+        Press("Use original installation");
         Check(!pair.State.Halo3.Install!.Managed && Has("v1.2.3"), "UI can return to the original installation");
         // Hold a Stable response until after the user has changed to Beta.
         var delayed = jobs.DelayedLookup = new TaskCompletionSource<Release>();
