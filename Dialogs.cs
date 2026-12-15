@@ -184,10 +184,10 @@ internal sealed partial class LauncherWindow
         CheckProfileHealth();
     }
 
-    private void OpenGameFolder(string data, bool forge = false) => Run(async () =>
+    private void OpenGameFolder(string data, bool forge = false, string? dlc = null) => Run(async () =>
     {
-        string path = forge ? Path.Combine(data, "forge") : data;
-        string title = forge ? "Forge folder" : "Data folder";
+        string path = dlc ?? (forge ? Path.Combine(data, "forge") : data);
+        string title = dlc != null ? "Marketplace DLC" : forge ? "Forge folder" : "Data folder";
         // A linked install may live on a disconnected drive. Never recreate its data root.
         if (!Directory.Exists(data))
         {
@@ -196,7 +196,15 @@ internal sealed partial class LauncherWindow
         }
         try
         {
-            var folder = forge ? Directory.CreateDirectory(path) : new DirectoryInfo(data);
+            // A custom DLC path can point at a disconnected volume. Only create the
+            // standard child folder under the existing data root.
+            if (dlc != null && !Directory.Exists(path) &&
+                path != Path.Combine(data, "dlc") && path != Path.Combine(data, "launcher-dlc"))
+            {
+                Message(title, "Reconnect your custom DLC folder and try again.\n" + path);
+                return;
+            }
+            var folder = forge || dlc != null ? Directory.CreateDirectory(path) : new DirectoryInfo(data);
             if (await openFolder(folder)) return;
         }
         catch (Exception e) when (ProfileFiles.FileProblem(e) || e is System.ComponentModel.Win32Exception)
@@ -219,6 +227,15 @@ internal sealed partial class LauncherWindow
         if (t == Games.Halo3)
             folders.Children.Add(Row("Open Forge folder", () => OpenGameFolder(paths.Data, forge: true), width: 296));
         panel.Children.Add(folders);
+        if (t == Games.Halo3)
+            panel.Children.Add(Row("Marketplace DLC", () =>
+            {
+                var dlc = Panel("Marketplace DLC", "Close Halo 3 and copy your original Halo 3 Marketplace package files (STFS) directly into this folder. Keep the files intact and restart the game.\n\n" +
+                    paths.Dlc + "\n\nFor the ODST Disc 2 ISO, use the separate Disc 2 setup option.");
+                dlc.Children.Add(Row("Open DLC folder", () => OpenGameFolder(paths.Data, dlc: paths.Dlc), true));
+                dlc.Children.Add(Row("Back to settings", ShowSettings));
+                ShowModal(dlc);
+            }));
         var fields = Setting.Load(t, game);
         foreach (var group in fields.GroupBy(f => f.Group))
             panel.Children.Add(Row(group.Key, () => GroupSettings(group.Key, group.ToList(), paths.Config)));
@@ -226,10 +243,12 @@ internal sealed partial class LauncherWindow
             panel.Children.Add(Row("Check for game updates", () => CheckReleases(true, t)));
         panel.Children.Add(Row("Update channel   ·   " + State[t].Branch, SelectChannel));
         if (State[t].Previous is { } old && File.Exists(old.Entry))
-            panel.Children.Add(Row("Switch back to " + old.Version, () =>
+            panel.Children.Add(Row(old.Managed ? "Switch back to " + old.Version : "Use original game installation", () =>
             {
-                var confirm = Panel("Switch versions?", $"Switch {t.Name} from {game.Version} to {old.Version}. Keep your current data and settings.");
-                confirm.Children.Add(Row("Switch version", () =>
+                var confirm = old.Managed
+                    ? Panel("Switch versions?", $"Switch {t.Name} from {game.Version} to {old.Version}. Keep your current data and settings.")
+                    : Panel("Use original installation?", $"Launch {t.Name} from the folder you linked instead of {game.Version}. Your account, profile and update channel stay the same.\n\n{old.Entry}");
+                confirm.Children.Add(Row(old.Managed ? "Switch version" : "Use original installation", () =>
                 {
                     engine.Rollback(t);
                     offers.Remove(t.Id);

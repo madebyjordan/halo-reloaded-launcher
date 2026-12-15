@@ -247,7 +247,7 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
                 : Command.Prepare(t, next, folder, tx.Prepared, Profiles[t]);
             var result = await processes.Run(setup,
                 (f, msg) => Report(start + (.98 - start) * f, msg), token);
-            result.RequireSuccess($"Could not prepare {t.Name}.");
+            result.RequirePrepared(t, tx.Prepared, pathsForGame.Data);
         }
         token.ThrowIfCancellationRequested();
         Report(.99, "Saving installation");

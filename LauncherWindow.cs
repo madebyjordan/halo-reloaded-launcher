@@ -372,7 +372,8 @@ internal sealed partial class LauncherWindow : Window
             Hide();
             var result = await engine.Play(selected, Progress);
             if (result.ExitCode == 78) SetupRequired();
-            else result.RequireSuccess($"{selected.Name} could not start.");
+            else if (result.ExitCode != 0)
+                result.RequireSuccess(result.PlayFailure(selected, engine.Profiles[selected].Paths.Data));
             if (result.ExitCode == 0) warning = engine.Recovery.Warning;
         }
         catch (ProfileAttentionException e) { blocked = e.Health; }

@@ -98,6 +98,7 @@ internal static partial class Tests
             "first ODST setup receives the shared name");
         Check(cmd.StartInfo().Environment["ODST_PROFILES"] == store.SharedProfiles &&
             cmd.ManagedData != store.SharedProfiles, "ODST setup uses stable profile storage outside staging");
+        Check(!cmd.StartInfo().Environment.ContainsKey("HALO_RELOADED_PLAYER"), "setup does not select an online player");
         var gameDisc = Fixtures.Disc(temp.Folder("Halo 3 disc"), h3);
         await app.Run(new(h3, Operation.Install, gameDisc), _ => { }, default);
         Check(fake.Called[^1].Arguments.TakeLast(2).SequenceEqual(["--profile", tag]), "add Halo 3 second");
@@ -107,6 +108,12 @@ internal static partial class Tests
         var haloStart = fake.Called[^1].StartInfo();
         Check(odstStart.ArgumentList[^1] == tag && haloStart.ArgumentList[^1] == tag,
             "both direct play commands use the same player");
+        Check(odstStart.Environment["HALO_RELOADED_PLAYER"] == tag &&
+            haloStart.Environment["HALO_RELOADED_PLAYER"] == tag &&
+            odstStart.Environment["RECOMPLAUNCHER"] == "1" && haloStart.Environment["RECOMPLAUNCHER"] == "1",
+            "managed plays identify the same named player without changing game data isolation");
+        var builtin = Command.Play(h3, app.State.Halo3.Install!, app.Profiles.Halo3 with { Name = "Player 1" });
+        Check(!builtin.StartInfo().Environment.ContainsKey("HALO_RELOADED_PLAYER"), "no shared sign-in for built-in player");
         Check(odstStart.Environment["ODST_PROFILES"] == store.SharedProfiles &&
             !haloStart.Environment.ContainsKey("ODST_PROFILES") &&
             odstStart.Environment["RECOMPLAUNCHER_DATA"] != haloStart.Environment["RECOMPLAUNCHER_DATA"],
@@ -161,6 +168,7 @@ internal static partial class Tests
         var h3Command = fake.Called[^1];
         Check(h3Command.Arguments.SequenceEqual(["--play", "--profile", tag]) && h3Command.ManagedData == null,
             "linked Halo 3 keeps its location and receives the selected name");
+        Check(!h3Command.StartInfo().Environment.ContainsKey("HALO_RELOADED_PLAYER"), "linked copy keeps native behavior");
         await app.Play(Title.Odst);
         Check(fake.Called[^1].OdstProfiles == root && fake.Called[^1].Arguments[^1] == tag, "managed ODST follows linked Halo 3");
         using (var updated = JsonDocument.Parse(File.ReadAllText(store.LibraryFile)))

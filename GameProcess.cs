@@ -4,7 +4,8 @@ using System.Globalization;
 namespace HaloReloaded;
 
 internal sealed record Command(string Program, string[] Arguments, string? ManagedData = null, string? OdstProfiles = null,
-    Game? BuiltinPlayer = null, GamePaths? LinkedPaths = null, Game? LinkedTitle = null, MacEnvironment? Mac = null)
+    Game? BuiltinPlayer = null, GamePaths? LinkedPaths = null, Game? LinkedTitle = null, MacEnvironment? Mac = null,
+    string? SelectedPlayer = null)
 {
     public ProcessStartInfo StartInfo()
     {
@@ -16,6 +17,7 @@ internal sealed record Command(string Program, string[] Arguments, string? Manag
         foreach (string arg in Arguments) start.ArgumentList.Add(arg);
         start.Environment.Remove("RECOMPLAUNCHER");
         start.Environment.Remove("RECOMPLAUNCHER_DATA");
+        start.Environment.Remove("HALO_RELOADED_PLAYER");
         if (LinkedPaths is { } linked && LinkedTitle is { } title)
         {
             string prefix = title == Game.Halo3 ? "HALO3_" : "ODST_";
@@ -28,6 +30,9 @@ internal sealed record Command(string Program, string[] Arguments, string? Manag
         {
             start.Environment["RECOMPLAUNCHER"] = "1";
             start.Environment["RECOMPLAUNCHER_DATA"] = ManagedData;
+            // Identify only a named first-party play request. The native games
+            // own sign-in and independently validate the matching online name.
+            if (SelectedPlayer != null) start.Environment["HALO_RELOADED_PLAYER"] = SelectedPlayer;
             foreach (var name in new[] { "HALO3_DISC", "HALO3_DLC", "HALO3_CONFIG", "HALO3_DATA", "ODST_DISC",
                          "ODST_DLC", "ODST_CONFIG", "ODST_DATA", "ODST_PROFILES", "APPDIR", "APPIMAGE" })
                 start.Environment.Remove(name);
@@ -52,7 +57,8 @@ internal sealed record Command(string Program, string[] Arguments, string? Manag
         if (!builtin) args.AddRange(["--profile", profile.Name]);
         return new(game.Entry, args.ToArray(), game.Managed ? data : null,
             game.Managed && t == Title.Odst ? profile.Paths.Profiles : null, builtin ? t.Id : null,
-            game.LinkedPaths, game.LinkedPaths == null ? null : t.Id);
+            game.LinkedPaths, game.LinkedPaths == null ? null : t.Id,
+            SelectedPlayer: !builtin && args[0] == "--play" ? profile.Name : null);
     }
 
     public static Command Prepare(Title t, Installation game, string folder, string data, GameProfile profile)
@@ -85,6 +91,37 @@ internal sealed record Command(string Program, string[] Arguments, string? Manag
 
 internal sealed record RunResult(int ExitCode, string Message)
 {
+    public string PlayFailure(Title title, string data)
+    {
+        if (title == Title.Halo3 && ExitCode == 6)
+            return $"Halo 3 exited unexpectedly. Check the end of {Path.Combine(data, "halo3.log")} for crash details.";
+        return $"{title.Name} exited unexpectedly.";
+    }
+
+    public void RequirePrepared(Title title, string prepared, string data)
+    {
+        if (ExitCode == 0) return;
+        string context = $"Could not prepare {title.Name}.";
+        // The install transaction removes its temporary data on failure.
+        string log = Path.Combine(prepared, "setup.log");
+        if (File.Exists(log))
+        {
+            string saved = Path.Combine(data, "last-failed-setup.log");
+            try
+            {
+                File.Move(log, saved, overwrite: true);
+                context += $"\nSetup log saved to {saved}";
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                context += "\nCould not save the setup log.";
+            }
+        }
+        if (Message.Contains("shader", StringComparison.OrdinalIgnoreCase))
+            context += "\nCheck available disk space and verify the game maps before retrying setup.";
+        RequireSuccess(context);
+    }
+
     public void RequireSuccess(string context)
     {
         if (ExitCode != 0)

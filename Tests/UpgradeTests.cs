@@ -33,6 +33,8 @@ internal static partial class Tests
         Fixtures.Write(o.Profiles, id + "/save.dat", "existing campaign");
         Fixtures.Write(h.Data, h3.Ini, "existing settings");
         var imported = StandaloneUpgrade.Prepare(store, odst, b, [a, a]);
+        Check(imported.Root == Path.Combine(Path.GetDirectoryName(b)!, "Halo Reloaded"),
+            "portable upgrades keep subsequent program and disc installs with the source");
         Check(!File.Exists(store.LibraryFile) && store.Current[odst].Install == null, "plan migration before any writes");
         Check(imported.Selected == Game.Odst && imported.Profile == profile && imported.KnownProfiles.Contains(profile),
             "ODST handoff uses the existing named Halo 3 account");
@@ -69,6 +71,16 @@ internal static partial class Tests
         Check(ambiguous.Odst.Install == null && ambiguous.Halo3.Install?.Entry == a, "never guess between two installations");
         var nearby = StandaloneUpgrade.Prepare(fresh, h3, a, []);
         Check(nearby.Odst.Install?.Entry == b, "discover adjacent portable installations");
+        Check(nearby.Root == Path.Combine(Path.GetDirectoryName(a)!, "Halo Reloaded"),
+            "install ODST and new versions beside a portable Halo 3");
+        var chosenRoot = temp.Folder("chosen library");
+        fresh.Save(fresh.Current with { Root = chosenRoot });
+        Check(StandaloneUpgrade.Prepare(fresh, h3, a, []).Root == chosenRoot,
+            "an explicit library location wins even before the first install");
+        var installed = new LibraryStore(temp.Folder("installed library"));
+        File.Delete(Path.Combine(Path.GetDirectoryName(copy)!, "portable.txt"));
+        Check(StandaloneUpgrade.Prepare(installed, odst, copy, []).Root == installed.Current.Root,
+            "non-portable handoff keeps the normal library root");
         await Throws<InvalidDataException>(() => Task.FromResult(StandaloneUpgrade.Prepare(store, h3, "relative", [])),
             "reject relative sources");
         await Throws<InvalidDataException>(() => Task.FromResult(StandaloneUpgrade.Prepare(store, h3, b, [])),

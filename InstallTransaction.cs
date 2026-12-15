@@ -115,6 +115,9 @@ internal sealed class InstallTransaction : IDisposable
         var old = store.Current[title];
         var previous = job.NewProgram ? old.Install : old.Previous;
         var slot = old with { Install = game, Previous = previous, Transaction = Id, LastDisc = game.Disc, LastMythic = game.Mythic };
+        if (job.NewProgram)
+            slot = slot with { UpdateHistory = old.UpdateHistory
+                .Prepend($"{DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm} UTC   {game.Version}").Take(10).ToArray() };
         store.Save(store.Current.With(title, slot) with { Selected = title.Id });
         if (job.NewProgram && old.Previous != null) Retire(title, old.Previous);
     }

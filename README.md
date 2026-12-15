@@ -2,6 +2,11 @@
 
 Halo Reloaded installs and runs Halo 3 on Windows x64, Linux x86-64 and macOS 14.4 or later. Windows and Linux also support Halo 3: ODST. Both games use the same selected player. Each keeps its own programs, saves, achievements, settings and updates.
 
+Open **Menu → Help → About & verification** for launcher details, Halo 3 installation history,
+credits and release links. On Windows, **Verify Halo 3 files** compares the installed program
+with its local manifest without downloading or changing files. For an independent comparison,
+use the public checksum list on the matching game release.
+
 [Halo 3](https://github.com/madebyjordan/halo-3-reloaded) and [ODST](https://github.com/madebyjordan/odst-reloaded) are separate projects. This repository contains the launcher, installer and updater for all three platforms. You supply your own game media.
 
 ## Start
@@ -80,6 +85,10 @@ A linked game opens in place until you accept an update. **Settings → Open exi
 
 Select an installed game and choose **Settings → Open data folder** to find the files it uses. Linked games keep their original data location even after a launcher-managed update.
 
+On the first upgrade from a standalone copy marked with `portable.txt`, new games and extracted discs go into a **Halo Reloaded** folder beside the original executable. An existing library keeps its selected location. The desktop launcher and its preferences stay per-user.
+
+For individual Halo 3 Marketplace packs, close the game and choose **Halo 3 → Settings → Marketplace DLC → Open DLC folder**. Copy your original STFS packages directly into this folder and restart the game. The launcher uses the installation's active DLC path, including for linked copies. The ODST Disc 2 picker accepts disc media separately.
+
 To import a Halo 3 Forge map, close the game and choose **Halo 3 → Settings → Open Forge folder**. This creates the shared `forge` folder if needed. Copy the plain `.blf` file directly into it, then start Halo 3 and select the variant in Forge or Custom Games. Its base map must be installed.
 
 ### Update a linked game
@@ -101,6 +110,8 @@ Select your name at the top left or choose **Menu → Profiles → Switch profil
 Halo Reloaded reads the previous per-game selections. A named profile takes precedence over the old default. If both games had different names, the last selected game's name wins and both remain in the picker. On a fresh library, a saved native preference or a single known player can supply the initial name. With several names and no preference, choose one in the picker.
 
 The launcher reads local profile names and IDs from the games' catalogs, ODST identity files and launcher preferences. It passes the selected gamertag to the native launchers. The games handle Halo 3 Online sign-in. No account credentials are read or copied by Halo Reloaded.
+
+If the two games show different online names, update both games and Halo Reloaded. Select your named player in **Menu → Profiles → Switch profile**. Open the game that already signs in correctly, confirm the online gamertag in the Guide, then close it and open the other game. The games can share a successful sign-in for that same name on the same server. Existing conflicting accounts are left alone. Use **Help → Trouble signing in?** if a different online name persists. Keep account files private.
 
 Managed ODST uses `%LOCALAPPDATA%\halo-profiles` on Windows or `$XDG_DATA_HOME/halo-profiles` on Linux. An explicit absolute `ODST_PROFILES` location takes precedence. If an earlier managed installation has progress for the selected player under `data/odst/profiles`, it stays in use for that player. Linking a portable copy preserves its own save location.
 

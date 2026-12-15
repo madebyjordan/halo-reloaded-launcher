@@ -34,7 +34,15 @@ internal static partial class Tests
                 Console.Error.WriteLine("Setup required");
                 return 78;
             }
-            if (args is ["--check-mac"] || args.Length == 0 && OperatingSystem.IsMacOS())
+            if (args is ["--check-verification"]) CheckVerification();
+            else if (args is ["--check-profile-sharing"])
+            {
+                DiscoverProfiles();
+                ProfileSharing().GetAwaiter().GetResult();
+                LegacyProfiles().GetAwaiter().GetResult();
+            }
+            else if (args is ["--check-standalone"]) StandaloneMigration().GetAwaiter().GetResult();
+            else if (args is ["--check-mac"] || args.Length == 0 && OperatingSystem.IsMacOS())
                 MacContracts().GetAwaiter().GetResult();
             else if (args is ["--check-mac-ui"]) MacUi();
             else if (args is ["--check-mac-images", var folder, var version])
@@ -61,6 +69,7 @@ internal static partial class Tests
                 Contracts().GetAwaiter().GetResult();
                 ChildProcess().GetAwaiter().GetResult();
                 Preferences();
+                CheckVerification();
                 DiscoverProfiles();
                 CheckGamerscore();
                 ProfileSharing().GetAwaiter().GetResult();

@@ -87,6 +87,10 @@ internal static partial class Tests
         Press("ODST Beta");
         Check(store.Current.Odst.Beta && store.Current.Halo3.Beta, "independent Games tab controls");
         Click(64, 473);
+        Press("About & verification");
+        Press("Game releases and public checksums");
+        Check(opened?.AbsoluteUri == "https://github.com/madebyjordan/halo-3-reloaded/releases", "game release verification link");
+        Press("Done");
         Press("Troubleshooting");
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (ButtonFor("Repair profile") == null && DateTime.UtcNow < deadline)
@@ -190,6 +194,13 @@ internal static partial class Tests
                 "offline settings open the game's active data folder without creating Forge");
             if (title == Title.Halo3)
             {
+                Press("Marketplace DLC");
+                Press("Open DLC folder");
+                var dlc = library.Paths(title, game).Dlc;
+                Check(openedFolder == dlc && Directory.Exists(dlc) &&
+                    dlc == Path.Combine(data, linked || library.IsMac ? "dlc" : "launcher-dlc"),
+                    "Marketplace folder follows the program's active DLC path");
+                Press("Back to settings");
                 Press("Open Forge folder");
                 Check(openedFolder == forge && Directory.Exists(forge), "create and open the shared Forge folder");
                 Fixtures.Write(forge, "map.blf");
@@ -199,7 +210,8 @@ internal static partial class Tests
                     window.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text?.Contains(forge) == true),
                     "a failed folder launch shows the full path and preserves existing maps");
             }
-            else Check(ButtonFor("Open Forge folder") == null, "ODST only exposes its data folder");
+            else Check(ButtonFor("Open Forge folder") == null && ButtonFor("Marketplace DLC") == null,
+                "ODST only exposes its data folder");
             window.Close();
         }
         CheckFolders(Target.Windows, Title.Halo3);

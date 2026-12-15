@@ -299,6 +299,7 @@ internal sealed partial class LauncherWindow
         }
         Item("Trouble signing in?", SignInHelp);
         Item("Troubleshooting", CheckInstallation);
+        Item("About & verification", ShowVerification);
         Item("Report an issue", () => OpenProject("/issues"));
         Item("Launcher updates", ShowLauncherUpdates);
         Item(State.Offline ? "Go online" : "Work offline", ToggleOffline);

@@ -34,6 +34,13 @@ internal static class StandaloneUpgrade
         if (!Path.IsPathFullyQualified(entry)) throw new InvalidDataException("The game launcher path must be absolute.");
         var origin = store.Link(source, entry, fromStandalone: true);
         var library = store.Current with { Selected = source.Id };
+        // The launcher itself is installed per user. Keep later games and disc
+        // extractions beside a portable source on the first explicit upgrade.
+        // Never redirect an existing library, even an empty one with a custom root.
+        if (!File.Exists(store.LibraryFile) && !File.Exists(store.LastLibrary) &&
+            File.Exists(Path.Combine(origin.Directory, "portable.txt")) &&
+            !origin.Entry.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase))
+            library = library with { Root = Path.Combine(origin.Directory, "Halo Reloaded") };
 
         void Import(Title title, Installation game)
         {

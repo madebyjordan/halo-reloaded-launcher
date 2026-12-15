@@ -24,6 +24,17 @@ internal static partial class Tests
 
     private static async Task LinkedUpdates()
     {
+        using (var temp = new Temporary())
+        {
+            string data = temp.Folder("data"), stage = temp.Folder("stage");
+            File.WriteAllText(Path.Combine(stage, "setup.log"), "shader diagnostic");
+            var failure = new RunResult(6, "Shader Compilation Failed");
+            Check(failure.PlayFailure(Title.Halo3, data).Contains("halo3.log"), "exit 6 identifies the crash log");
+            await Throws<IOException>(() => Task.Run(() => failure.RequirePrepared(Title.Halo3, stage, data)),
+                "failed preparation stays a failure");
+            Check(File.ReadAllText(Path.Combine(data, "last-failed-setup.log")) == "shader diagnostic",
+                "preserve setup diagnostics outside staging");
+        }
         foreach (var t in Title.All)
         {
             using var temp = new Temporary();

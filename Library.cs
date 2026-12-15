@@ -50,6 +50,7 @@ internal sealed record Slot(Installation? Install = null, bool Beta = false, lon
     string? LastDisc = null, string? LastMythic = null)
 {
     [JsonIgnore] public string Branch => Beta ? "Beta" : "Stable";
+    public string[] UpdateHistory { get; init; } = [];
 }
 internal sealed record Library(string Root, Game Selected = Game.Halo3, bool Offline = false)
 {
