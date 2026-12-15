@@ -78,7 +78,8 @@ internal sealed class ProfileTransaction : IDisposable
         changes.Add(new(title.Id, player.Xuid, name, target, digest, digest, true));
     }
 
-    public void Add(Title game, GameProfile player, string name, string source)
+    public void Add(Title game, GameProfile player, string name, string source,
+        IReadOnlyDictionary<SavedFile, string?>? reviewed = null, SavedFile? record = null)
     {
         string target = ProfileFiles.Target(game, player, name);
         if (ProfileFiles.Paths.Equals(target, source)) return;
@@ -91,6 +92,8 @@ internal sealed class ProfileTransaction : IDisposable
             if (new FileInfo(target).Length > ProfileFiles.MaxFile) throw new IOException("A profile file is too large to restore safely.");
             original = ProfileFiles.Digest(target);
         }
+        if (reviewed != null && (record == null || !reviewed.TryGetValue(record, out var expected) || expected != original))
+            throw new IOException("Local progress changed after the preview. Import again to review the latest files.");
         if (new FileInfo(source).Length > ProfileFiles.MaxFile) throw new IOException("The incoming save is too large.");
         string next = ProfileFiles.Digest(source);
         if (next == original) return;

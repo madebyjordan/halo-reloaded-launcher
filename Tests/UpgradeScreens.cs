@@ -100,9 +100,16 @@ internal static partial class Tests
         jobs.Lookups.Clear();
         Click("Check for Halo 3 updates");
         PumpUntil(() => Has("Game updates"));
-        Check(jobs.Lookups is [(Game.Halo3, false, null)] && Has("Halo 3   ·   Stable   ·   v1.2.3\nUp to date"),
+        Check(jobs.Lookups is [(Game.Halo3, false, null)] && Has("Halo 3   ·   Stable   ·   Installed v1.2.3\nUp to date   ·   Latest v1.2.3"),
             "check button works without an outstanding offer and names the branch");
         Press("OK");
+        jobs.Version = "v1.2.2";
+        Click("Check for Halo 3 updates");
+        PumpUntil(() => Has("Game updates"));
+        Check(Has("Halo 3   ·   Stable   ·   Installed v1.2.3\nAhead of the latest published version (v1.2.2)"),
+            "a private candidate is identified without offering a downgrade");
+        Press("OK");
+        jobs.Version = "v1.2.3";
         Press("ODST");
         jobs.Lookups.Clear();
         Check(ButtonFor("Check for Halo 3 updates") == null, "the update button follows selection");

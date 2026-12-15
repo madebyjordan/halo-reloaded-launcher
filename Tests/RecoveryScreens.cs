@@ -122,6 +122,9 @@ internal static partial class Tests
         Press("Include control settings   ·   Off");
         Check(Has("Include control settings   ·   On"), "explicit control preference");
         Press("Import both games");
+        Check(Has("Local progress differs") && File.ReadAllText(progress) == "after export",
+            "full import asks before replacing different progress");
+        Press("Back up and replace");
         WaitFor("Profile imported");
         Check(File.ReadAllText(progress) == "odst" && File.ReadAllText(sibling) == "newer halo progress", "import from the picker");
         Press("View profile");

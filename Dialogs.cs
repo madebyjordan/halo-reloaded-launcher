@@ -85,7 +85,9 @@ internal sealed partial class LauncherWindow
             return;
         }
         var panel = Panel("Uninstall Halo Reloaded?",
-            "Remove the launcher, its shortcut and the managed game programs. Keep disc files, settings, player profiles and saves. Linked games stay installed.");
+            "Remove the launcher, its shortcuts and managed game programs. " +
+            (OperatingSystem.IsWindows() ? "Restore saved desktop shortcuts. " : "") +
+            "Keep disc files, settings, player profiles and saves. Linked games stay installed.");
         panel.Children.Add(Row("Cancel", Dismiss));
         panel.Children.Add(Row("Uninstall", () =>
         {
@@ -182,6 +184,29 @@ internal sealed partial class LauncherWindow
         CheckProfileHealth();
     }
 
+    private void OpenGameFolder(string data, bool forge = false) => Run(async () =>
+    {
+        string path = forge ? Path.Combine(data, "forge") : data;
+        string title = forge ? "Forge folder" : "Data folder";
+        // A linked install may live on a disconnected drive. Never recreate its data root.
+        if (!Directory.Exists(data))
+        {
+            Message(title, "The game data folder is unavailable. Check the installation or reconnect its drive.\n" + data);
+            return;
+        }
+        try
+        {
+            var folder = forge ? Directory.CreateDirectory(path) : new DirectoryInfo(data);
+            if (await openFolder(folder)) return;
+        }
+        catch (Exception e) when (ProfileFiles.FileProblem(e) || e is System.ComponentModel.Win32Exception)
+        {
+            Message(title, Explain(e) + "\n" + path);
+            return;
+        }
+        Message(title, "Open this path in your file manager.\n" + path);
+    });
+
     private void ShowSettings()
     {
         if (Installed is not { } game) return;
@@ -189,6 +214,11 @@ internal sealed partial class LauncherWindow
         var paths = engine.Store.Paths(t, game);
         var panel = Panel(t.Name + " settings", game.Version + (game.Managed ? "" : "  ·  Linked") +
             "  ·  " + State[t].Branch);
+        var folders = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        folders.Children.Add(Row("Open data folder", () => OpenGameFolder(paths.Data), width: t == Games.Halo3 ? 296 : 600));
+        if (t == Games.Halo3)
+            folders.Children.Add(Row("Open Forge folder", () => OpenGameFolder(paths.Data, forge: true), width: 296));
+        panel.Children.Add(folders);
         var fields = Setting.Load(t, game);
         foreach (var group in fields.GroupBy(f => f.Group))
             panel.Children.Add(Row(group.Key, () => GroupSettings(group.Key, group.ToList(), paths.Config)));
@@ -215,17 +245,19 @@ internal sealed partial class LauncherWindow
                 panel.Children.Add(Row(HasMaps ? "Manage ODST Disc 2 maps" : "Add ODST Disc 2 maps", () => { BeginSetup(t); ChooseMaps(); }));
             panel.Children.Add(Row("Choose new disc source", () => BeginSetup(t)));
         }
-        panel.Children.Add(Row(game.Managed ? "Repair game files" : "Open existing setup", () =>
-        {
-            if (game.Managed && !t.ValidDisc(game.Disc)) { BeginSetup(t); return; }
-            var confirm = Panel("Repair " + t.Name, !game.Managed ? "Use the original setup and repair tools for this linked game." :
-                State.Offline ? "Rebuild prepared data with your installed tools and local disc folder." :
-                "Verify a fresh copy of this version and rebuild game data. Your profiles, settings and saves stay in place.");
-            confirm.Children.Add(Row(game.Managed ? "Repair" : "Open setup", () => StartSingle(new(t, Operation.Repair)), true));
-            ShowModal(confirm);
-        }));
+        panel.Children.Add(Row(game.Managed ? "Repair game files" : "Open existing setup", () => ConfirmRepair(t, game)));
         panel.Children.Add(Row(game.Managed ? "Remove game" : "Unlink game", () => ConfirmRemoval(t, game)));
         ShowModal(panel);
+    }
+
+    private void ConfirmRepair(Title t, Installation game)
+    {
+        if (game.Managed && !t.ValidDisc(game.Disc)) { BeginSetup(t); return; }
+        var confirm = Panel("Repair " + t.Name, !game.Managed ? "Use the original setup and repair tools for this linked game." :
+            State.Offline ? "Rebuild prepared data with your installed tools and local disc folder." :
+            "Verify a fresh copy of this version and rebuild game data. Your profiles, settings and saves stay in place.");
+        confirm.Children.Add(Row(game.Managed ? "Repair" : "Open setup", () => StartSingle(new(t, Operation.Repair)), true));
+        ShowModal(confirm);
     }
 
     private void SelectChannel()

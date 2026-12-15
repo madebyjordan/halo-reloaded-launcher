@@ -154,18 +154,20 @@ internal sealed partial class LauncherWindow
         }
         else
         {
-            panel.Children.Add(Row(HasMaps ? "Choose replacement Disc 2 ISO" : "Choose Disc 2 ISO", () => Run(async () =>
+            void Choose(bool folder) => Run(async () =>
             {
-                var iso = await Pick("ODST Disc 2 (Multiplayer / Mythic)", false);
-                if (iso == null) return;
-                await Task.Run(() => DiscMedia.Require(iso, Games.Halo3, true));
+                var source = await Pick("ODST Disc 2 (Multiplayer / Mythic)", folder);
+                if (source == null) return;
+                await Task.Run(() => DiscMedia.Require(source, Games.Halo3, true));
                 if (draft != plan || operation != null || closing) return;
-                if (plan.Sources.Values.Contains(iso))
-                    throw new InvalidDataException("Choose the separate ODST multiplayer disc image.");
-                plan.Maps = iso;
+                if (plan.Sources.Values.Contains(source))
+                    throw new InvalidDataException("Choose the separate ODST multiplayer disc.");
+                plan.Maps = source;
                 Dismiss();
                 Draw();
-            })));
+            });
+            panel.Children.Add(Row(HasMaps ? "Choose replacement Disc 2 ISO" : "Choose Disc 2 ISO", () => Choose(false)));
+            panel.Children.Add(Row("Choose extracted Disc 2 folder", () => Choose(true)));
             if (plan.Maps != null) panel.Children.Add(Row("Clear selection", () => { plan.Maps = null; Dismiss(); Draw(); }));
         }
         ShowModal(panel);

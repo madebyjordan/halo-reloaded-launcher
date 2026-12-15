@@ -21,6 +21,8 @@ internal static class StandaloneUpgrade
             var imported = Prepare(store, title, entry, store.Candidates(title.Other));
             if (!app.Exists || app.InstalledVersion < LauncherRelease.Current)
                 DesktopIntegration.Install(LauncherUpdates.CheckPackage);
+            else
+                app.RepairDesktop();
             store.Save(imported);
         }
         LauncherUpdates.Start(app.Target, "--upgraded");

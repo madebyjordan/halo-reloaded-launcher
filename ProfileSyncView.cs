@@ -147,6 +147,7 @@ internal sealed partial class LauncherWindow
                         preview = await sync.Receive(code!, engine.Store.IsMac, file.Path, number => Show(() =>
                             Progress("Check the number  " + number,
                                 "If the numbers match, approve on your other device. Keep both launchers open while the profile is copied.")), token);
+                        preview = Recovery.ReviewImport(preview, token);
                     }
                 }, token);
                 token.ThrowIfCancellationRequested();

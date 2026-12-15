@@ -247,6 +247,47 @@ internal sealed partial class LauncherWindow
         if (Installed != null) MenuRow(selected.Name + " settings", ShowSettings, y + 102);
     }
 
+    private void CheckInstallation()
+    {
+        ProfileHealth? report = null;
+        ProfileWork("Checking installation", (recovery, profiles, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            report = recovery.Inspect(profiles);
+        }, () =>
+        {
+            string mode = State.Offline ? "Offline" : "Online mode";
+            var panel = Panel("Troubleshooting", $"Halo Reloaded v{LauncherRelease.Current}   ·   {engine.Store.Platform}   ·   {mode}");
+            var summary = new List<string>();
+            foreach (var title in engine.Store.Titles)
+            {
+                var slot = State[title];
+                if (slot.Install is not { } game)
+                {
+                    summary.Add($"{title.Name}   ·   Not installed");
+                    continue;
+                }
+                string status = !File.Exists(game.Entry) ? "Program missing" :
+                    !game.Managed ? "Linked installation" : !title.ValidDisc(game.Disc) ? "Disc folder missing" :
+                    game.NeedsSetup ? "Setup needed" : "Program and disc found";
+                string profile = report!.ChoosePlayer ? "Choose a player" :
+                    report[title].Attention ? "Profile needs attention" : "Profile checked";
+                string version = HaloReloaded.Tag.Parse(game.Version) == null ? "Version unknown" : game.Version;
+                summary.Add($"{title.Name}   ·   {version}   ·   {slot.Branch}\n{status}   ·   {profile}");
+            }
+            panel.Children.Add(Info(string.Join("\n\n", summary)));
+            panel.Children.Add(Info(State.AutomaticProfileBackups ? "Automatic profile backups on" : "Automatic profile backups off"));
+            panel.Children.Add(Row("Repair profile", SearchForProfiles, report!.Attention));
+            foreach (var title in engine.Store.Titles)
+                if (State[title].Install is { } game)
+                    panel.Children.Add(Row(game.Managed ? "Repair " + title.Name : "Open " + title.Name + " setup",
+                        () => ConfirmRepair(title, game)));
+            if (!State.Offline) panel.Children.Add(Row("Check for game updates", () => CheckReleases(true)));
+            panel.Children.Add(Row("Done", Dismiss));
+            ShowModal(panel);
+        }, refresh: false, failed: RepairFailed);
+    }
+
     private void DrawHelp()
     {
         Heading("Help", 201);
@@ -257,17 +298,23 @@ internal sealed partial class LauncherWindow
             y += 50;
         }
         Item("Trouble signing in?", SignInHelp);
+        Item("Troubleshooting", CheckInstallation);
         Item("Report an issue", () => OpenProject("/issues"));
         Item("Launcher updates", ShowLauncherUpdates);
         Item(State.Offline ? "Go online" : "Work offline", ToggleOffline);
         if (DesktopIntegration.Available)
         {
             if (!DesktopIntegration.Installed || !DesktopIntegration.RunningInstalled)
-                Item(DesktopIntegration.Installed ? "Update launcher shortcut and app" : "Install launcher for this user", () =>
+                Item(DesktopIntegration.Installed ? "Update launcher and shortcuts" : "Install launcher for this user", () =>
                 {
-                    DesktopIntegration.Install(LauncherUpdates.CheckPackage);
-                    Message("Halo Reloaded", "The launcher is available from your applications menu.");
+                    var warning = DesktopIntegration.Install(LauncherUpdates.CheckPackage);
+                    Message("Halo Reloaded", warning ?? (OperatingSystem.IsWindows()
+                        ? "Open Halo Reloaded from your desktop or Start menu."
+                        : "The launcher is available from your applications menu."));
                 });
+            else if (OperatingSystem.IsWindows())
+                Item("Repair desktop shortcut", () => Message("Halo Reloaded",
+                    DesktopIntegration.Current.RepairDesktop() ?? "The Halo Reloaded shortcut is on your desktop."));
             if (DesktopIntegration.Installed) Item("Uninstall Halo Reloaded", ConfirmUninstall);
         }
         Item("Exit", Close);

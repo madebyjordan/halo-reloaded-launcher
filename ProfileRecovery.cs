@@ -236,6 +236,29 @@ internal sealed partial class ProfileRecovery
         Store.Save(State.WithScore(name, score));
     }
 
+    internal ProfileBackup ReviewImport(ProfileBackup incoming, CancellationToken token)
+    {
+        var local = new Dictionary<SavedFile, string?>();
+        var profiles = PlayerProfiles.Discover(Store, State with { Profile = incoming.Header.Name });
+        foreach (var game in incoming.Header.Games)
+        {
+            var title = Title.For(game.Game);
+            if (!Store.Platform.Supports(title)) continue;
+            var player = profiles[title] with { Xuid = game.Id };
+            foreach (var file in incoming.Header.Files.Where(f => f.Game == game.Game))
+            {
+                token.ThrowIfCancellationRequested();
+                var path = ProfileFiles.Target(title, player, file.Name);
+                ProfileFiles.CheckPath(path);
+                var info = new FileInfo(path);
+                if (info.Exists && info.Length > ProfileFiles.MaxFile)
+                    throw new InvalidDataException("A local profile file is too large to compare safely.");
+                local[file] = info.Exists ? ProfileFiles.Digest(path) : null;
+            }
+        }
+        return incoming with { LocalFiles = local };
+    }
+
     public void Restore(ProfileBackup preview, bool import, Title? only, bool controls, CancellationToken token)
     {
         EnsureIdle();
@@ -265,7 +288,7 @@ internal sealed partial class ProfileRecovery
             foreach (var (file, path) in staged.Where(x => x.Key.Game == game.Game))
             {
                 token.ThrowIfCancellationRequested();
-                tx.Add(title, player, file.Name, path);
+                tx.Add(title, player, file.Name, path, preview.LocalFiles, file);
             }
             if (controls && game.Controls.Count > 0)
             {

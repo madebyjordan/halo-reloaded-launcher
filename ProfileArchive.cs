@@ -29,7 +29,11 @@ internal sealed record BackupHeader(int Format, string Name, DateTimeOffset Crea
 
 }
 
-internal sealed record ProfileBackup(string Path, BackupHeader Header, string Stamp);
+internal sealed record ProfileBackup(string Path, BackupHeader Header, string Stamp)
+{
+    // Receiver-only snapshot. Never part of the archive or sent across the network.
+    internal Dictionary<SavedFile, string?>? LocalFiles { get; init; }
+}
 
 // The archive never names an absolute destination. The manifest is checked against
 // every entry, then data is streamed into numbered private files before any change.

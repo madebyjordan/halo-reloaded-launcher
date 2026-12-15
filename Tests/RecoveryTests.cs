@@ -142,7 +142,10 @@ internal static partial class Tests
         recovery.Restore(manual, false, Title.Odst, false, default);
         Check(File.ReadAllBytes(stats).SequenceEqual(good) && File.ReadAllText(path) == "updated progress",
             "repair damaged progress from a verified backup");
+        var reviewed = recovery.ReviewImport(manual, default);
         File.WriteAllText(path, "newer progress");
+        Fails<IOException>(() => recovery.Restore(reviewed, true, Title.Odst, false, default),
+            "a save written since the import preview needs a new review");
         Fails<IOException>(() => recovery.UndoLast(p, default), "undo protects newer progress");
         Check(File.ReadAllText(path) == "newer progress" && recovery.HasUndo, "keep newer file and undo choice");
         File.WriteAllText(path, "updated progress");

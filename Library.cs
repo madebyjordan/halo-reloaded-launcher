@@ -17,6 +17,7 @@ internal sealed record Title(Game Id, string Name, string Slug, string Key, stri
     public static readonly Title[] All = [Halo3, Odst];
     public static Title For(Game id) => id == Game.Odst ? Odst : Halo3;
     public Title Other => Id == Game.Halo3 ? Odst : Halo3;
+    public string WindowsInstallName => Id == Game.Halo3 ? "Halo 3" : "Halo 3 ODST";
     public string EntryName(bool windows) => windows ? Slug + ".exe" : "AppRun";
     public string Asset(string version, bool windows) => windows
         ? Slug + "-Windows-Portable.zip" : $"{Slug}-{version}-Linux-x86_64.tar.gz";
@@ -389,6 +390,17 @@ internal sealed class LibraryStore
             && header[8..].SequenceEqual("AI\u0002"u8);
     }
 
+    // Only installer locations identify the standalone Windows shortcuts.
+    // A portable copy next to the launcher is also playable, but isn't ours to migrate.
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    internal static IEnumerable<string> WindowsInstallations(Title t)
+    {
+        const string key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\";
+        if (Registry.GetValue(key + t.Slug + "PCPort", "InstallLocation", null) is string dir && Path.IsPathFullyQualified(dir))
+            yield return Path.Combine(dir, t.EntryName(true));
+        yield return Path.Combine(Local, "Programs", t.WindowsInstallName, t.EntryName(true));
+    }
+
     public IEnumerable<string> Candidates(Title t)
     {
         if (IsMac)
@@ -402,10 +414,7 @@ internal sealed class LibraryStore
         }
         if (OperatingSystem.IsWindows())
         {
-            const string key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\";
-            if (Registry.GetValue(key + t.Slug + "PCPort", "InstallLocation", null) is string dir)
-                yield return Path.Combine(dir, t.EntryName(true));
-            yield return Path.Combine(Local, "Programs", t == Title.Halo3 ? "Halo 3" : "Halo 3 ODST", t.EntryName(true));
+            foreach (string entry in WindowsInstallations(t)) yield return entry;
         }
         else
         {

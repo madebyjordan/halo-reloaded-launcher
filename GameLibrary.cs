@@ -155,14 +155,14 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         bool iso = !update && source != null && File.Exists(source) && source.EndsWith(".iso", StringComparison.OrdinalIgnoreCase);
         var mythic = job.Mythic ?? (Store.IsMac && !update && pathsForGame.HasMaps ? null : installed?.Mythic);
         if (mythic != null && t != Title.Halo3) throw new InvalidDataException("Disc 2 supplies Halo 3 multiplayer maps.");
-        if (job.Mode == Operation.Maps && mythic == null) throw new InvalidDataException("Choose an ODST Disc 2 ISO.");
+        if (job.Mode == Operation.Maps && mythic == null) throw new InvalidDataException("Choose an ODST Disc 2 ISO or extracted folder.");
         if (!update && !iso) t.RequireDisc(source ?? "");
         long discBytes = iso ? DiscMedia.Require(source!, t) : 0;
         long mapBytes = 0;
         if (!update && mythic != null)
         {
-            if (!File.Exists(mythic) || !mythic.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Choose your ODST Disc 2 image again to keep your multiplayer maps.");
+            if (!Directory.Exists(mythic) && (!File.Exists(mythic) || !mythic.EndsWith(".iso", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Choose your ODST Disc 2 ISO or extracted folder again to keep your multiplayer maps.");
             mapBytes = DiscMedia.Require(mythic, t, true);
         }
 
@@ -240,7 +240,7 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
             }
             string folder = t.RequireDisc(next.Disc!);
             if (!Store.IsMac && t == Title.Halo3 && mythic == null && pathsForGame.HasMaps)
-                throw new InvalidDataException("Choose the original Disc 2 image so setup can keep the installed maps.");
+                throw new InvalidDataException("Choose your Disc 2 ISO or extracted folder so setup can keep the installed maps.");
             double start = iso ? .64 : replace ? .26 : .02;
             Report(start, "Preparing " + t.Name);
             var setup = Store.IsMac ? MacGame.Launch(next, Profiles[t], tx.Prepared, folder)
@@ -281,7 +281,7 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         }
     }
 
-    public async Task<RunResult> Play(Title t)
+    public async Task<RunResult> Play(Title t, Action<double>? preparingShaders = null)
     {
         Store.Platform.Require(t);
         if (Interlocked.Exchange(ref busy, 1) != 0) throw new InvalidOperationException("Another task is running.");
@@ -295,7 +295,15 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
             await Task.Run(() => Recovery.BeforePlay(Profiles, t));
             var command = Store.IsMac ? MacGame.Launch(game, Profiles[t]) : Command.Play(t, game, Profiles[t]);
             var stopwatch = Stopwatch.StartNew();
-            var result = await processes.Run(command, null, CancellationToken.None);
+            var result = await processes.Run(command, (fraction, detail) =>
+            {
+                if (t != Title.Halo3 || detail != "HALO3_SHADER_REPAIR") return;
+                // The bootstrap retries startup once after repairing the shader pack.
+                // Do not include setup time in the player's game statistics.
+                if (fraction >= 1) stopwatch.Restart();
+                else stopwatch.Reset();
+                preparingShaders?.Invoke(fraction);
+            }, CancellationToken.None);
             stopwatch.Stop();
             if (result.ExitCode == 78)
                 Store.Change(t, s => s with { Install = game with { NeedsSetup = true } });

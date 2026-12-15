@@ -51,6 +51,7 @@ internal static partial class Tests
             else if (args is ["--check-game-offers"]) GameOffers().GetAwaiter().GetResult();
             else if (args is ["--check-linked-updates"]) LinkedUpdates().GetAwaiter().GetResult();
             else if (args is ["--check-library"]) CheckLibrary();
+            else if (args is ["--check-shortcuts"]) DesktopFiles();
             else
             {
                 DesktopFiles();
@@ -83,6 +84,7 @@ internal static partial class Tests
 
     private static void DesktopFiles()
     {
+        if (OperatingSystem.IsWindows()) WindowsShortcuts();
         foreach (bool windows in OperatingSystem.IsWindows() ? new[] { true, false } : new[] { false })
         {
             using var temp = new Temporary();
@@ -296,6 +298,21 @@ internal static partial class Tests
         Fixtures.Image(iso, DiscKind.Halo3);
         Fixtures.Image(maps, DiscKind.Mythic);
         Check(DiscMedia.Require(maps, h3, true) == 13 * 2048, "Disc 2 only counts the 13 imported maps");
+        var folder2 = Path.Combine(temp.Root, "Extracted Disc 2");
+        Directory.CreateDirectory(Path.Combine(folder2, "maps/info"));
+        Directory.CreateDirectory(Path.Combine(folder2, "maps/images"));
+        File.WriteAllText(Path.Combine(folder2, "default.xex"), "x");
+        await Throws<InvalidDataException>(() => Task.FromResult(DiscMedia.Require(folder2, h3, true)), "reject incomplete map folder");
+        foreach (string map in DiscMedia.ExtraMaps)
+        {
+            string id = Path.GetFileNameWithoutExtension(map);
+            File.WriteAllText(Path.Combine(folder2, "maps", map), "m");
+            File.WriteAllText(Path.Combine(folder2, "maps/info", id + ".mapinfo"), "i");
+            var art = id.Replace("ghosttown", "ghost_town").Replace("spacecamp", "space_camp").Replace("fortress", "citadel");
+            foreach (string suffix in new[] { "", "_sm", "_clip", "_film", "_variant" })
+                File.WriteAllText(Path.Combine(folder2, "maps/images", $"dlc_{art}{suffix}.blf"), "p");
+        }
+        Check(DiscMedia.Require(folder2, h3, true) == 92, "count extracted Disc 2 maps, metadata and previews");
         var progress = new List<double>();
         Task Start(Job job, CancellationToken token = default) => app.Run(job, p => progress.Add(p.Fraction), token);
         await Throws<InvalidDataException>(() => Start(new(h3, Operation.Install, one)), "wrong disc");
@@ -312,7 +329,11 @@ internal static partial class Tests
         var stable = new LibraryStore(temp.Root);
         Check(stable.Current.Odst.Install?.Disc == one && stable.Current.Halo3.Install!.Disc != one, "persistent independent installs");
         var sibling = store.Current.Odst;
-        await app.Play(h3);
+        fake.ShaderRepair = true;
+        var shaderSteps = new List<double>();
+        await app.Play(h3, shaderSteps.Add);
+        Check(shaderSteps.SequenceEqual(new[] { .25, 1d }), "Play forwards only the dedicated shader repair progress");
+        fake.ShaderRepair = false;
         var info = fake.Called[^1].StartInfo();
         Check(info.ArgumentList[0] == "--play" && info.ArgumentList.Contains(path.Dlc), "Play and DLC");
         Check(info.Environment["RECOMPLAUNCHER_DATA"] == path.Data && info.ArgumentList.Contains(path.Config), "managed data");
@@ -341,6 +362,9 @@ internal static partial class Tests
         fake.Pause = false;
         await Start(new(h3, Operation.Prepare));
         Check(!app.State.Halo3.Install!.NeedsSetup && path.HasMaps, "setup recovery");
+        await Start(new(h3, Operation.Maps, Mythic: folder2));
+        Check(path.HasMaps && app.State.Halo3.Install!.Mythic == folder2 &&
+              fake.Called[^1].Arguments.Contains("--odst-dlc=" + folder2), "install maps from an extracted folder");
         store.Save(app.State with { Offline = true });
         await Start(new(h3, Operation.Repair));
         await Throws<InvalidOperationException>(() => Start(new(odst, Operation.Update)), "offline update");

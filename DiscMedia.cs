@@ -21,6 +21,31 @@ internal static class DiscMedia
 
     public static long Require(string image, Title title, bool maps = false)
     {
+        if (maps && Directory.Exists(image))
+        {
+            // The native importer reads these paths relative to the extracted disc root.
+            // Check before downloading anything or starting an installation transaction.
+            long folderBytes = 0;
+            void RequireFile(string relative)
+            {
+                var file = new FileInfo(Path.Combine(image, relative));
+                if (!file.Exists || file.Length == 0)
+                    throw new InvalidDataException($"Choose the complete extracted ODST Disc 2 folder. Missing {relative}.");
+                folderBytes = checked(folderBytes + file.Length);
+            }
+            RequireFile("default.xex");
+            foreach (var map in ExtraMaps)
+            {
+                var name = Path.GetFileNameWithoutExtension(map);
+                RequireFile("maps/" + map);
+                RequireFile("maps/info/" + name + ".mapinfo");
+                var imageBase = name switch { "ghosttown" => "ghost_town", "spacecamp" => "space_camp",
+                    "fortress" => "citadel", _ => name };
+                foreach (var suffix in new[] { "", "_sm", "_variant", "_clip", "_film" })
+                    RequireFile($"maps/images/dlc_{imageBase}{suffix}.blf");
+            }
+            return folderBytes;
+        }
         using var file = new FileStream(image, FileMode.Open, FileAccess.Read, FileShare.Read);
         var (kind, bytes) = Identify(file);
         var expected = maps ? DiscKind.Mythic : title == Title.Halo3 ? DiscKind.Halo3 : DiscKind.Campaign;

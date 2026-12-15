@@ -87,6 +87,16 @@ internal static partial class Tests
         Press("ODST Beta");
         Check(store.Current.Odst.Beta && store.Current.Halo3.Beta, "independent Games tab controls");
         Click(64, 473);
+        Press("Troubleshooting");
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (ButtonFor("Repair profile") == null && DateTime.UtcNow < deadline)
+        {
+            Refresh();
+            Thread.Sleep(5);
+        }
+        Check(ButtonFor("Repair profile") != null && ButtonFor("Check for game updates") != null,
+            "local checks lead directly to profile recovery and update actions");
+        Press("Done");
         Press("Report an issue");
         Check(opened?.AbsoluteUri == LauncherRelease.Project + "/issues", "help links to launcher issues");
         Press("Work offline");
@@ -149,5 +159,54 @@ internal static partial class Tests
         Check(ButtonFor("INSTALL") != null, "closing the menu returns to the setup in progress");
         window.Close();
         Check(fixtures.Called.Count == 0 && fixtures.Lookups.Count == 0, "menu did not launch or install either game");
+
+        void CheckFolders(Target target, Title title, bool linked = false, bool updated = false)
+        {
+            var library = new LibraryStore(temp.Folder($"folders-{target}-{title.Key}-{linked}-{updated}"), platform: target);
+            string root = library.State;
+            Fixtures.Write(root, "game");
+            string original = Path.Combine(root, "Original data");
+            var paths = new GamePaths(original, Path.Combine(original, title.Ini),
+                Path.Combine(original, "profiles"), Path.Combine(original, "dlc"));
+            var game = new Installation(Path.Combine(root, "game"), "v1.0.0", !linked || updated,
+                Disc: root, LinkedPaths: linked ? paths : null);
+            library.Save(library.Current.With(title, new Slot(game)) with { Selected = title.Id, Offline = true });
+            var app = new GameLibrary(library, fixtures, fixtures);
+            string data = app.Profiles[title].Paths.Data;
+            string forge = Path.Combine(data, "forge");
+            Directory.CreateDirectory(data);
+            string? openedFolder = null;
+            bool success = true;
+            window = new LauncherWindow(app, automatic: false, openFolder: folder =>
+            {
+                openedFolder = folder.FullName;
+                return Task.FromResult(success);
+            });
+            window.Show();
+            Refresh();
+            Press("Settings");
+            Press("Open data folder");
+            Check(openedFolder == data && (!linked || data == original) && !Directory.Exists(forge),
+                "offline settings open the game's active data folder without creating Forge");
+            if (title == Title.Halo3)
+            {
+                Press("Open Forge folder");
+                Check(openedFolder == forge && Directory.Exists(forge), "create and open the shared Forge folder");
+                Fixtures.Write(forge, "map.blf");
+                success = false;
+                Press("Open Forge folder");
+                Check(File.ReadAllText(Path.Combine(forge, "map.blf")) == "sample" &&
+                    window.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text?.Contains(forge) == true),
+                    "a failed folder launch shows the full path and preserves existing maps");
+            }
+            else Check(ButtonFor("Open Forge folder") == null, "ODST only exposes its data folder");
+            window.Close();
+        }
+        CheckFolders(Target.Windows, Title.Halo3);
+        CheckFolders(Target.Windows, Title.Halo3, linked: true);
+        CheckFolders(Target.Windows, Title.Halo3, linked: true, updated: true);
+        CheckFolders(Target.Windows, Title.Odst);
+        CheckFolders(Target.Linux, Title.Halo3);
+        CheckFolders(Target.MacArm64, Title.Halo3);
     }
 }

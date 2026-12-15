@@ -1,10 +1,11 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
 
 namespace HaloReloaded;
 
 // A bundled launcher can install itself. Development builds never copy dotnet or register shortcuts.
-internal sealed class DesktopIntegration(string applicationDir, string shortcut, bool windows)
+internal sealed class DesktopIntegration(string applicationDir, string shortcut, bool windows, WindowsDesktop? desktop = null)
 {
     private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\HaloReloaded";
     private const string MarkerText = "Halo Reloaded launcher 1";
@@ -12,7 +13,9 @@ internal sealed class DesktopIntegration(string applicationDir, string shortcut,
         OperatingSystem.IsWindows()
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Halo Reloaded.lnk")
             : Path.Combine(LibraryStore.Local, "applications", "halo-reloaded.desktop"),
-        OperatingSystem.IsWindows());
+        OperatingSystem.IsWindows(), OperatingSystem.IsWindows()
+            ? new WindowsDesktop(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), LibraryStore.WindowsInstallations)
+            : null);
     internal string Target => Path.Combine(applicationDir, windows ? "HaloReloaded.exe" : "HaloReloaded");
     internal string Staged => Path.Combine(applicationDir, windows ? "HaloReloaded.next.exe" : "HaloReloaded.next");
     internal string Partial => Staged + ".partial";
@@ -36,14 +39,15 @@ internal sealed class DesktopIntegration(string applicationDir, string shortcut,
         false;
 #endif
 
-    public static void Install(Action<string>? verify = null)
+    public static string? Install(Action<string>? verify = null)
     {
         if (!Available) throw new InvalidOperationException("Run the packaged launcher to install shortcuts.");
-        Current.Deploy(Environment.ProcessPath!, verify);
+        var warning = Current.Deploy(Environment.ProcessPath!, verify);
         if (OperatingSystem.IsWindows()) Current.RegisterWindows();
+        return warning;
     }
 
-    internal void Deploy(string source, Action<string>? verify = null)
+    internal string? Deploy(string source, Action<string>? verify = null)
     {
         bool existing = Exists;
         if (existing && InstalledVersion > LauncherRelease.Current)
@@ -72,7 +76,7 @@ internal sealed class DesktopIntegration(string applicationDir, string shortcut,
             }
             verify?.Invoke(Target);
             LibraryStore.AtomicText(Marker, MarkerText);
-            if (windows && OperatingSystem.IsWindows()) WriteShortcut();
+            if (windows && OperatingSystem.IsWindows()) WindowsDesktop.WriteShortcut(shortcut, Target);
             else
             {
                 using var svg = typeof(DesktopIntegration).Assembly.GetManifestResourceStream("HaloReloaded.svg")!;
@@ -94,6 +98,19 @@ internal sealed class DesktopIntegration(string applicationDir, string shortcut,
             }
             throw;
         }
+        return RepairDesktop();
+    }
+
+    // A redirected or read-only desktop must not roll back a verified launcher update.
+    internal string? RepairDesktop()
+    {
+        if (!OperatingSystem.IsWindows() || desktop == null) return null;
+        if (!Exists) throw new InvalidOperationException("The launcher installation marker is missing.");
+        try { desktop.Install(Target); return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or COMException)
+        {
+            return "Couldn't finish updating the desktop shortcuts. " + e.Message;
+        }
     }
 
     internal static string DesktopFile(string path)
@@ -103,18 +120,6 @@ internal sealed class DesktopIntegration(string applicationDir, string shortcut,
             .Replace("$", "\\\\$").Replace("%", "%%");
         return $"[Desktop Entry]\nType=Application\nName=Halo Reloaded\nExec=\"{quoted}\"\n" +
             $"Icon={Path.ChangeExtension(path, ".svg")}\nTerminal=false\nCategories=Game;ActionGame;\n";
-    }
-
-    [SupportedOSPlatform("windows")]
-    private void WriteShortcut()
-    {
-        var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new IOException("Windows shortcuts are unavailable.");
-        dynamic shell = Activator.CreateInstance(type)!;
-        dynamic link = shell.CreateShortcut(shortcut);
-        link.TargetPath = Target;
-        link.WorkingDirectory = applicationDir;
-        link.Description = "Halo Reloaded";
-        link.Save();
     }
 
     [SupportedOSPlatform("windows")]
@@ -155,6 +160,12 @@ internal sealed class DesktopIntegration(string applicationDir, string shortcut,
     {
         if (!Exists) throw new InvalidOperationException("The launcher installation marker is missing.");
         ClearPending();
+        if (windows && OperatingSystem.IsWindows())
+        {
+            desktop?.Remove(Target);
+            WindowsDesktop.RemoveShortcut(shortcut, Target);
+        }
+        else File.Delete(shortcut);
         if (Same(Environment.ProcessPath) && windows)
         {
             // Windows holds the current executable open. Move just that file out of Programs.
@@ -167,7 +178,6 @@ internal sealed class DesktopIntegration(string applicationDir, string shortcut,
         File.Delete(Previous);
         File.Delete(VersionFile);
         if (!windows) File.Delete(Icon);
-        File.Delete(shortcut);
         File.Delete(Marker);
         if (!Directory.EnumerateFileSystemEntries(applicationDir).Any()) Directory.Delete(applicationDir);
     }

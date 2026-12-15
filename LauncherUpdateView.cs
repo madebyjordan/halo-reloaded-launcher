@@ -18,8 +18,10 @@ internal sealed partial class LauncherWindow
             "The installed launcher can keep itself up to date. You can turn this off in Menu > General.");
         panel.Children.Add(Row("Update installed launcher", () =>
         {
-            DesktopIntegration.Install(LauncherUpdates.CheckPackage);
-            Message("Halo Reloaded updated", "Open Halo Reloaded from your applications menu next time.");
+            var warning = DesktopIntegration.Install(LauncherUpdates.CheckPackage);
+            Message("Halo Reloaded updated", warning ?? (OperatingSystem.IsWindows()
+                ? "Open Halo Reloaded from your desktop or Start menu."
+                : "Open Halo Reloaded from your applications menu next time."));
         }, true));
         panel.Children.Add(Row("Use this download once", () => { Dismiss(); OfferExisting(); }));
         ShowModal(panel);

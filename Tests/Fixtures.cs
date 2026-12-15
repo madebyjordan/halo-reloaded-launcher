@@ -180,6 +180,13 @@ internal sealed class Fixtures : IPackages, IGameProcess
                 }
             }
         }
+        if (command.Arguments[0] == "--play" && title == Title.Halo3 && ShaderRepair)
+        {
+            progress?.Invoke(.1, "Unrelated output");
+            progress?.Invoke(.25, "HALO3_SHADER_REPAIR");
+            progress?.Invoke(1, "HALO3_SHADER_REPAIR");
+        }
         return new(command.Arguments[0] == "--play" ? Exit : 0, "");
     }
+    internal bool ShaderRepair { get; set; }
 }

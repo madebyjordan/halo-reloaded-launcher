@@ -159,6 +159,11 @@ internal static partial class Tests
         Until(target, () => Texts(target).Contains("205"), "synced score missing on Profiles page");
         Review();
         Press(target, "Import Halo 3 only");
+        Check(Find(target, "Keep local progress") != null && File.ReadAllText(save) == "Mac original",
+            "differing progress is never silently overwritten");
+        Press(target, "Review import");
+        Press(target, "Import Halo 3 only");
+        Press(target, "Back up and replace");
         Until(target, () => Texts(target).Contains("Profile imported"), "import did not complete");
         Check(mac.Profiles.Name == Pilot && mac.Profiles.Halo3.Xuid == PilotId &&
             File.ReadAllText(save) == "from halo3", "Mac selects transferred PC identity and progress");

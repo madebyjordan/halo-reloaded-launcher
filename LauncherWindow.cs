@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using static HaloReloaded.Paper;
 
@@ -34,10 +35,11 @@ internal sealed partial class LauncherWindow : Window
     private readonly FilePicker pickFile;
     private readonly Func<bool, Task<string?>> pickProfileFile;
     private readonly Func<Uri, Task<bool>> openUri;
+    private readonly Func<DirectoryInfo, Task<bool>> openFolder;
 
     internal LauncherWindow(GameLibrary engine, bool uninstall = false, bool automatic = true, FilePicker? picker = null,
         string? startup = null, ILauncherUpdates? updater = null, Func<bool, Task<string?>>? profilePicker = null,
-        Func<Uri, Task<bool>>? openUri = null)
+        Func<Uri, Task<bool>>? openUri = null, Func<DirectoryInfo, Task<bool>>? openFolder = null)
     {
         this.engine = engine;
         this.updater = updater;
@@ -45,6 +47,7 @@ internal sealed partial class LauncherWindow : Window
         pickFile = picker ?? NativePick;
         pickProfileFile = profilePicker ?? NativeProfileFile;
         this.openUri = openUri ?? (uri => Launcher.LaunchUriAsync(uri));
+        this.openFolder = openFolder ?? (folder => Launcher.LaunchDirectoryInfoAsync(folder));
         selected = HaloReloaded.Title.For(State.Selected);
         Title = "Halo Reloaded";
         Icon = Paper.WindowIcon();
@@ -176,13 +179,17 @@ internal sealed partial class LauncherWindow : Window
             {
                 var slot = State[t];
                 if ((only != null && t != only) || slot.Install is not { } game) continue;
-                string heading = $"{t.Name}   ·   {slot.Branch}   ·   {game.Version}";
+                string installed = HaloReloaded.Tag.Parse(game.Version) == null ? "Version unknown" : "Installed " + game.Version;
+                string heading = $"{t.Name}   ·   {slot.Branch}   ·   {installed}";
                 try
                 {
                     var release = await engine.Latest(t, token);
                     if (token.IsCancellationRequested) return;
                     if (State[t] != slot) continue;
-                    string status = "Up to date";
+                    string status = HaloReloaded.Tag.Parse(game.Version) == null ? "Check the installed version or repair the game." :
+                        HaloReloaded.Tag.Parse(release.Version) is { } latest && HaloReloaded.Tag.Parse(game.Version) is { } current &&
+                        current.CompareTo(latest) > 0 ? $"Ahead of the latest published version ({release.Version})" :
+                        $"Up to date   ·   Latest {release.Version}";
                     if (release.OfferedFor(slot))
                     {
                         offers[t.Id] = release;
@@ -338,10 +345,32 @@ internal sealed partial class LauncherWindow : Window
         checks?.Cancel();
         ProfileHealth? blocked = null;
         string? warning = null;
+        ProgressBar? shaders = null;
+        bool finished = false;
+        void Progress(double fraction) => Dispatcher.UIThread.Post(() =>
+        {
+            if (finished || !launching) return;
+            if (fraction >= 1)
+            {
+                finished = true;
+                if (shaders != null) { Dismiss(); Hide(); shaders = null; }
+                return;
+            }
+            if (shaders == null)
+            {
+                var panel = Panel("Preparing compatible shaders",
+                    "Halo 3 needs a different shader format for this graphics device. The game will start automatically.", false);
+                shaders = new ProgressBar { Maximum = 1, Height = 18 };
+                panel.Children.Add(shaders);
+                ShowModal(panel);
+                Show();
+            }
+            shaders.Value = fraction;
+        });
         try
         {
             Hide();
-            var result = await engine.Play(selected);
+            var result = await engine.Play(selected, Progress);
             if (result.ExitCode == 78) SetupRequired();
             else result.RequireSuccess($"{selected.Name} could not start.");
             if (result.ExitCode == 0) warning = engine.Recovery.Warning;
@@ -349,6 +378,8 @@ internal sealed partial class LauncherWindow : Window
         catch (ProfileAttentionException e) { blocked = e.Health; }
         finally
         {
+            finished = true;
+            if (shaders != null) Dismiss();
             launching = false;
             Show();
             Activate();

@@ -230,6 +230,9 @@ internal sealed partial class LauncherWindow
         // The same transfer owns successive previews when controls are toggled.
         if (transfer != null) syncPreview = null;
         var header = backup.Header;
+        var conflicts = backup.LocalFiles?.Where(pair => pair.Value != null &&
+            !string.Equals(pair.Value, pair.Key.Sha256, StringComparison.OrdinalIgnoreCase))
+            .Select(pair => pair.Key.Game).ToHashSet() ?? [];
         var panel = Panel(import ? "Import profile" : "Restore profile",
             header.Name + "   ·   " + LocalTime(header.Created) + "   ·   " + header.Label);
         var available = header.Games.Where(g => engine.Store.Platform.Supports(Games.For(g.Game))).ToArray();
@@ -240,6 +243,8 @@ internal sealed partial class LauncherWindow
             string files = count switch { 0 => "No progress files", 1 => "1 file", _ => count + " files" };
             panel.Children.Add(Label(Games.For(game.Game).Name + "   ·   " + CountText(game.Earned) + "   ·   " + files, 22, Highlight));
             if (game.Played.HasValue) panel.Children.Add(Info("Last played   " + LocalTime(game.Played)));
+            if (conflicts.Contains(game.Game))
+                panel.Children.Add(Info("Local progress differs. Review before replacing it."));
         }
         if (header.Scores is { } scores)
         {
@@ -264,6 +269,25 @@ internal sealed partial class LauncherWindow
         }
         string verb = import ? "Import" : "Restore";
         void Start(Title? game)
+        {
+            if (conflicts.Any(id => game == null || id == game.Id))
+            {
+                syncPreview = null;
+                var names = string.Join(" and ", conflicts.Where(id => game == null || id == game.Id)
+                    .Select(id => Games.For(id).Name));
+                var confirm = Panel("Local progress differs",
+                    $"Importing {header.Name} will replace different {names} files on this device. " +
+                    "Your local copy will be backed up first. Saves cannot be merged.");
+                confirm.Children.Add(Row("Keep local progress", Dismiss, true));
+                confirm.Children.Add(Row("Review import", () => PreviewBackup(backup, import, controls, transfer)));
+                confirm.Children.Add(Row("Back up and replace", () => Apply(game)));
+                ShowModal(confirm);
+                syncPreview = transfer;
+                return;
+            }
+            Apply(game);
+        }
+        void Apply(Title? game)
         {
             syncPreview = null;
             ProfileWork(import ? "Importing profile" : "Restoring profile",
@@ -319,7 +343,7 @@ internal sealed partial class LauncherWindow
         var path = await pickProfileFile(false);
         if (path == null || closing) return;
         ProfileBackup? backup = null;
-        ProfileWork("Checking backup", (_, _, token) => backup = ProfileArchive.Read(path, true, token),
+        ProfileWork("Checking backup", (r, _, token) => backup = r.ReviewImport(ProfileArchive.Read(path, true, token), token),
             () => PreviewBackup(backup!, true), false);
     });
 
