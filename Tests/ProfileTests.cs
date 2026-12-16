@@ -91,13 +91,14 @@ internal static partial class Tests
         app.SelectProfile("  Night Owl  ");
         await Throws<InvalidDataException>(() => Task.Run(() => app.SelectProfile("Bad  Tag")), "reject invalid gamertag");
         Check(app.Profiles.Name == tag, "bad profile input keeps selection");
+        var stableProfiles = store.Platform == Target.Linux ? Path.Combine(store.State, "data", odst.Key, "profiles") : store.SharedProfiles;
         var firstDisc = Fixtures.Disc(temp.Folder("ODST disc"), odst);
         await app.Run(new(odst, Operation.Install, firstDisc), _ => { }, default);
         var cmd = fake.Called[^1];
         Check(cmd.Arguments[0] == "--prepare" && cmd.Arguments.TakeLast(2).SequenceEqual(["--profile", tag]),
             "first ODST setup receives the shared name");
-        Check(cmd.StartInfo().Environment["ODST_PROFILES"] == store.SharedProfiles &&
-            cmd.ManagedData != store.SharedProfiles, "ODST setup uses stable profile storage outside staging");
+        Check(cmd.StartInfo().Environment["ODST_PROFILES"] == stableProfiles &&
+            cmd.ManagedData != stableProfiles, "ODST setup uses stable profile storage outside staging");
         Check(!cmd.StartInfo().Environment.ContainsKey("HALO_RELOADED_PLAYER"), "setup does not select an online player");
         var gameDisc = Fixtures.Disc(temp.Folder("Halo 3 disc"), h3);
         await app.Run(new(h3, Operation.Install, gameDisc), _ => { }, default);
@@ -114,7 +115,7 @@ internal static partial class Tests
             "managed plays identify the same named player without changing game data isolation");
         var builtin = Command.Play(h3, app.State.Halo3.Install!, app.Profiles.Halo3 with { Name = "Player 1" });
         Check(!builtin.StartInfo().Environment.ContainsKey("HALO_RELOADED_PLAYER"), "no shared sign-in for built-in player");
-        Check(odstStart.Environment["ODST_PROFILES"] == store.SharedProfiles &&
+        Check(odstStart.Environment["ODST_PROFILES"] == stableProfiles &&
             !haloStart.Environment.ContainsKey("ODST_PROFILES") &&
             odstStart.Environment["RECOMPLAUNCHER_DATA"] != haloStart.Environment["RECOMPLAUNCHER_DATA"],
             "only managed ODST gets the shared profile override");
