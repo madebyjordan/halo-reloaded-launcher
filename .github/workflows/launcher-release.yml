@@ -25,110 +25,13 @@ env:
   DOTNET_PROCESSOR_COUNT: '1'
 
 jobs:
-  desktop:
-    name: ${{ matrix.platform }} launcher
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-2025, platform: win-x64, file: HaloReloaded-Setup.exe }
-          - { os: ubuntu-24.04, platform: linux-x64, file: HaloReloaded-Linux-x86_64.run }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: 8.0.x
-      - name: Test and package on the target OS
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet build Tests/HaloReloaded.Tests.csproj -c Release -m:1 \
-            -p:BuildInParallel=false -p:UseSharedCompilation=false -p:RestoreDisableParallel=true
-          tests=Tests/bin/Release/net8.0/HaloReloaded.Tests.dll
-          dotnet "$tests"
-          dotnet "$tests" --check-upgrade-ui
-          dotnet "$tests" --check-menu-ui
-          dotnet "$tests" --check-profile-ui
-          dotnet "$tests" --check-sync
-          python publish.py --platform ${{ matrix.platform }}
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: launcher-${{ matrix.platform }}
-          path: |
-            out/${{ matrix.file }}
-            out/${{ matrix.file }}.sha256
-            out/${{ matrix.file }}.update
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-  mac:
-    name: Universal Mac launcher
-    runs-on: macos-26
-    timeout-minutes: 90
-    environment: ${{ inputs.publish && 'macos-release' || 'macos-test' }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: 8.0.x
-      - run: python3 -B macos/test_release.py
-      - run: brew install librsvg
-      - name: Build both architectures and verify the packaged app and rollback
-        env:
-          DISTRIBUTE: ${{ inputs.publish && 'true' || 'false' }}
-          SIGN_IDENTITY: ${{ inputs.publish && vars.MACOS_SIGN_IDENTITY || '' }}
-          MAC_CERTIFICATE_P12_BASE64: ${{ inputs.publish && secrets.MAC_CERTIFICATE_P12_BASE64 || '' }}
-          MAC_CERTIFICATE_PASSWORD: ${{ inputs.publish && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
-          MAC_NOTARY_KEY_BASE64: ${{ inputs.publish && secrets.MAC_NOTARY_KEY_BASE64 || '' }}
-          MAC_NOTARY_KEY_ID: ${{ inputs.publish && secrets.MAC_NOTARY_KEY_ID || '' }}
-          MAC_NOTARY_ISSUER_ID: ${{ inputs.publish && secrets.MAC_NOTARY_ISSUER_ID || '' }}
-        run: bash macos/ci.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: launcher-macos
-          path: ${{ runner.temp }}/mac-release/HaloReloaded.dmg*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-  verify:
-    needs: [desktop, mac]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          pattern: launcher-*
-          path: packages
-          merge-multiple: true
-      - run: node design/check.cjs
-      - run: python3 -B Tests/test_release_set.py
-      - run: python3 -B release_set.py packages
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: verified-launcher
-          path: packages/*
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 14
-
   publish:
-    needs: verify
     if: inputs.publish && github.event_name == 'workflow_dispatch' && github.repository == 'madebyjordan/halo-reloaded-launcher'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -137,6 +40,20 @@ jobs:
         with:
           name: verified-launcher
           path: packages
+          run-id: 49709768443
+          github-token: ${{ github.token }}
+      - name: Check provenance and substitute the signed, notarised Mac release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 49709768443 --json headSha --jq .headSha)" = "ac06b5b4d65921d99ddaf8532545b5e1dca27317"
+          test "$(gh run view 49709768443 --json conclusion --jq .conclusion)" = success
+          test "$(gh release view launcher-stage-1.5.3 --json isDraft --jq .isDraft)" = true
+          gh release download launcher-stage-1.5.3 --pattern 'HaloReloaded.dmg*' --dir signed
+          echo "dd29b03265f1a0104445dba33231322debe0d9d0b79e53bdcade335dde648174  signed/HaloReloaded.dmg" | sha256sum -c -
+          cp signed/HaloReloaded.dmg{,.sha256,.update} packages/
+          python3 -B release_set.py packages
       - name: Verify and publish the complete launcher release
         env:
           GH_TOKEN: ${{ github.token }}
