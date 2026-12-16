@@ -338,7 +338,7 @@ internal static partial class Tests
         AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
             { UseHeadlessDrawing = false }).SetupWithoutStarting();
         var window = new LauncherWindow(new GameLibrary(store, fake, fake), automatic: false,
-            picker: (_, _, _) => Task.FromResult<string?>(input));
+            picker: (_, _) => Task.FromResult<string?>(input));
         void Refresh() { Dispatcher.UIThread.RunJobs(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); }
         Button? Button(string name) => window.GetVisualDescendants().OfType<Button>()
             .FirstOrDefault(b => AutomationProperties.GetName(b) == name);
@@ -364,17 +364,23 @@ internal static partial class Tests
             .Any(b => b.Text == "Coming to Mac later"), "ODST unavailable in Mac library");
         Press("INSTALL HALO 3");
         Press("Install Options");
-        Check(Button("Also install ODST from ISO") == null && Button("Also install ODST from folder") == null,
-            "no ODST install options");
-        Press("Update channel   ·   Stable");
+        Check(Button("Also install ODST") == null, "no ODST install options");
+        Press("Close");
+        Press("Channel   ·   Stable");
         Press("Beta");
         Check(store.Current.Halo3.Beta && Button("Channel   ·   Beta") != null, "select Mac beta before installation");
+        string first = Path.Combine(temp.Root, "Halo 3 disc.iso"), other = Path.Combine(temp.Root, "ODST disc.iso");
+        Fixtures.Image(first, DiscKind.Halo3);
+        Fixtures.Image(other, DiscKind.Campaign);
+        var drop = window.UseFiles([other, first]);
+        WaitFor("HALO 3 Selected");
+        Check(drop.IsCompletedSuccessfully && !store.Current.Odst.Beta && Button("OK") == null, "keep the disc this Mac can use");
         Press("Cancel");
         Press("Menu");
         Press("Games");
         Press("Manage games");
-        Check(Button("Install ODST") == null && Button("Link existing ODST") == null &&
-            Button("Link existing Halo 3") != null, "Mac management only lists Halo 3");
+        Check(Button("Install ODST") == null && Button("Use existing ODST") == null &&
+            Button("Use existing Halo 3") != null, "Mac management only lists Halo 3");
         fake.BetaOnly = true;
         Press("Install Halo 3");
         Press("Channel   ·   Beta");
@@ -390,7 +396,7 @@ internal static partial class Tests
         Check(store.Current.Halo3.Beta && fake.Downloads == 1 && store.Current.Halo3.Install?.Version == fake.Version,
             "accepting installs the offered version without another disc picker");
         Press("Settings");
-        Check(Button("Repair game files") != null && Button("Update channel   ·   Beta") != null,
+        Check(Button("Repair game files") != null && Button("Channel   ·   Beta") != null,
             "native Mac game management offers repair and updates");
         window.Close();
         var update = new MountedImage();

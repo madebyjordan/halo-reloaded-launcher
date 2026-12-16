@@ -99,10 +99,11 @@ internal sealed partial class LauncherWindow
         }
     }
 
-    private void OpenProject(string path = "") => Run(async () =>
+    private void OpenProject(string path = "") => OpenPage(new Uri(LauncherRelease.Project + path), "GitHub");
+
+    private void OpenPage(Uri url, string title) => Run(async () =>
     {
-        var url = new Uri(LauncherRelease.Project + path);
-        if (State.Offline || !await openUri(url)) Message("GitHub", url.ToString());
+        if (State.Offline || !await openUri(url)) Message(title, url.GetLeftPart(UriPartial.Path));
     });
 
     private void Heading(string text, int y) => canvas.At(Label(text, 42, White, width: 666), 480, y + 6);
@@ -232,7 +233,7 @@ internal sealed partial class LauncherWindow
         foreach (var game in engine.Store.Titles)
         {
             var install = State[game].Install;
-            string state = install == null ? "Not installed" : install.Version + (install.Managed ? "" : "   ·   Linked");
+            string state = install == null ? "Not installed" : Summary(install);
             BranchRow(game, y, $"{game.Name}   ·   {state}");
             y += 64;
         }
@@ -268,7 +269,7 @@ internal sealed partial class LauncherWindow
                     continue;
                 }
                 string status = !File.Exists(game.Entry) ? "Program missing" :
-                    !game.Managed ? "Linked installation" : !title.ValidDisc(game.Disc) ? "Disc folder missing" :
+                    !game.Managed ? Origin(game) : !title.ValidDisc(game.Disc) ? "Disc folder missing" :
                     game.NeedsSetup ? "Setup needed" : "Program and disc found";
                 string profile = report!.ChoosePlayer ? "Choose a player" :
                     report[title].Attention ? "Profile needs attention" : "Profile checked";
@@ -283,6 +284,7 @@ internal sealed partial class LauncherWindow
                     panel.Children.Add(Row(game.Managed ? "Repair " + title.Name : "Open " + title.Name + " setup",
                         () => ConfirmRepair(title, game)));
             if (!State.Offline) panel.Children.Add(Row("Check for game updates", () => CheckReleases(true)));
+            panel.Children.Add(CopyDetails());
             panel.Children.Add(Row("Done", Dismiss));
             ShowModal(panel);
         }, refresh: false, failed: RepairFailed);

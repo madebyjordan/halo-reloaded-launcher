@@ -22,7 +22,7 @@ chmod +x HaloReloaded-Linux-x86_64.run
 ./HaloReloaded-Linux-x86_64.run
 ```
 
-The same program is the installer and the launcher. The first managed install adds desktop and Start menu shortcuts and an uninstall entry on Windows, or an applications menu entry on Linux. Clear **Install Halo Reloaded for this user** in **Install Options** to keep running the downloaded copy. Use **Menu → Help → Install launcher for this user** when linking games or installing only the launcher.
+The same program is the installer and the launcher. The first managed install adds desktop and Start menu shortcuts and an uninstall entry on Windows, or an applications menu entry on Linux. Clear **Install Halo Reloaded for this user** in **Install Options** to keep running the downloaded copy. Use **Menu → Help → Install launcher for this user** when adding games you already have or installing only the launcher.
 
 On Windows, Halo Reloaded replaces the standard **Halo 3** and **Halo 3 ODST** desktop shortcuts with one **Halo Reloaded** shortcut. It saves the originals for uninstall and leaves custom shortcuts and the games’ Start menu entries in place. To recreate a missing shortcut, open the installed launcher and choose **Menu → Help → Repair desktop shortcut**. If another item already uses the name **Halo Reloaded** on your desktop, rename it first.
 
@@ -39,17 +39,17 @@ Use the up and down arrows to change sections, Tab and Enter to use controls, an
 
 ## Mac installation
 
-Choose **Install Halo 3**, then select your own Halo 3 ISO. For an extracted copy, use **Install Options → Choose extracted folder**. The optional Disc 2 tile imports Halo 3 multiplayer maps. ODST Campaign and Firefight remain unavailable on Mac.
+Choose **Install Halo 3**, then select your own Halo 3 ISO or drag it onto the window. For an extracted copy, choose **Use existing files**. The optional Disc 2 tile imports Halo 3 multiplayer maps. ODST Campaign and Firefight remain unavailable on Mac.
 
-Use **Channel** to choose Stable or Beta before installing. If the first Mac version is still in beta, Halo Reloaded offers the available build and waits for your choice. **Settings → Update channel** changes future game offers. Launcher updates are separate and replace the complete signed app when you exit.
+Use **Channel** to choose Stable or Beta before installing. If the first Mac version is still in beta, Halo Reloaded offers the available build and waits for your choice. **Settings → Channel** changes future game offers. Launcher updates are separate and replace the complete signed app when you exit.
 
-Already using **Halo 3.app**? Accept the offer to link it in place or use **Menu → Games → Manage games → Link existing Halo 3**. You can check for updates here. Accepting an update installs a managed copy that reuses the Mac data folder and any valid saved disc path. **Menu → Profiles → Repair profile** searches existing installs and backups. Importing a two-game backup on Mac only restores its Halo 3 data.
+Already using **Halo 3.app**? Accept the offer to add it in place or use **Menu → Games → Manage games → Use existing Halo 3**. You can check for updates here. Accepting an update installs a managed copy that reuses the Mac data folder and any valid saved disc path. **Menu → Profiles → Repair profile** searches existing installs and backups. Importing a two-game backup on Mac only restores its Halo 3 data.
 
 ## Upgrade from a standalone launcher
 
 Once the standalone release with the upgrade button is available, update Halo 3 or ODST as usual. Open its launcher and select **Upgrade to Halo Reloaded**. If you skip the launcher, open it with **Shift** on Windows or `--setup` on Linux. Confirm the upgrade to install Halo Reloaded for your account and open it. You can also run the standalone Linux AppImage or extracted AppRun with `--upgrade-reloaded`. Flatpak and externally managed installations stay with their package manager.
 
-The upgrade reuses Halo Reloaded if a compatible copy is already installed. It links the game that offered the upgrade and a single matching installation of the other game. It keeps existing library entries and your selected player. If there are several possible copies, use **Menu → Games → Manage games** to link the one you want. Windows refreshes the shared desktop shortcut even when reusing the launcher. The original games, player files, saves and settings stay where they are. Use **Menu → Games → Check for game updates** to update either title from Halo Reloaded.
+The upgrade reuses Halo Reloaded if a compatible copy is already installed. It adds the game that offered the upgrade and a single matching installation of the other game. It keeps existing library entries and your selected player. If there are several possible copies, use **Menu → Games → Manage games** to add the one you want. Windows refreshes the shared desktop shortcut even when reusing the launcher. The original games, player files, saves and settings stay where they are. Use **Menu → Games → Check for game updates** to update either title from Halo Reloaded.
 
 If you installed the early unified launcher (1.0.x), close it and run the new installer once. Choose **Update installed launcher**. You can also accept the offer in a standalone launcher.
 
@@ -64,8 +64,8 @@ Starting with 1.1.0, the installed launcher checks when opened online. It downlo
 Bring your own Xbox 360 media. The installer downloads the port programs from the [Halo 3 releases](https://github.com/madebyjordan/halo-3-reloaded/releases) and [ODST releases](https://github.com/madebyjordan/odst-reloaded/releases). It does not include or download retail game data. Allow space for each extracted disc, game programs and generated files.
 
 1. Choose **Install Halo 3** or, on Windows and Linux, **Install ODST** in the library.
-2. Choose the first disc card to pick an ISO. For an existing extracted disc, use **Install Options → Choose extracted folder**. Select the folder containing `default.xex` and `maps`. The installer reuses that folder in place, so keep it accessible.
-3. To install both titles in one pass, use **Install Options → Also install … from ISO** or **… from folder** and choose the other title's base disc. You can also change the library folder for new files. Choose **Done**.
+2. Choose the first disc card to pick an ISO, or drag your ISOs onto the window. The launcher works out which disc is which and warns you if the drive is too full. For files you already have, choose **Use existing files** and pick their folder, or a folder up to three levels above it. The launcher finds an extracted disc (`default.xex` and `maps`), a disc image or an installed game inside. The installer reuses that folder in place, so keep it accessible.
+3. To install both titles in one pass, drop both discs on the window or use **Install Options → Also install …** and choose the other title's base disc. You can also change the library folder for new files there.
 4. Choose the optional **Disc 2** card if you have the multiplayer expansion and want to install it for Halo 3.
 5. Choose **Install**. The selected title runs first. Each title gets its own progress bar and is saved as soon as it finishes. **Cancel** stops the current job, keeping previously completed titles. When setup finishes, select a game and choose **Play**.
 
@@ -75,27 +75,27 @@ Bring your own Xbox 360 media. The installer downloads the port programs from th
 | ODST Campaign Disc 1 | ODST Campaign and Firefight | `default.xex` and `maps/h100.map` |
 | ODST Disc 2 (Mythic) | Optional Halo 3 multiplayer maps | Select the ISO or the complete extracted Disc 2 folder containing `default.xex` and `maps`. Requires Halo 3 installed or selected. |
 
-If Halo 3 already has the maps, ODST shows **Disc 2 Installed**. Keep the original Disc 2 image or extracted folder available for repairs. To add or replace maps later, open **Halo 3 → Settings**. If ODST is your only game, Disc 1 is sufficient.
+If Halo 3 already has the maps, ODST shows **Disc 2 Installed**. Keep the original Disc 2 image or extracted folder available for repairs. To add or replace maps later, open **Halo 3 → Settings → Game files**. If ODST is your only game, Disc 1 is sufficient.
 
 ## Existing games
 
-On startup the launcher offers recognized installations. To browse yourself, open **Menu → Games → Manage games → Link existing …** or **Install Options → Link an existing installation**. Select the original top-level `Halo3.exe` or `Halo3ODST.exe` on Windows, or the matching `AppRun` or `Halo3…AppImage` on Linux. Use a package that supports direct Play and Setup.
+On startup the launcher offers recognized installations. To browse yourself, open **Menu → Games → Manage games → Use existing …**, choose **Use existing files** on the setup screen, or drop the game's folder on the window. The launcher looks for the original top-level `Halo3.exe` or `Halo3ODST.exe` on Windows, or the matching `AppRun` or `Halo3…AppImage` on Linux. Use a package that supports direct Play and Setup.
 
-A linked game opens in place until you accept an update. **Settings → Open existing setup** opens the original setup window. Some ODST installations need **Prepare existing folder** once before direct Play works. **Unlink game** leaves the original installation and its files alone.
+A game you add this way is marked **Your own copy** and opens in place until you accept an update. **Settings → Open its setup** opens the original setup window. Some ODST installations need **Set up** once before direct Play works. **Remove from launcher** leaves the original installation and its files alone.
 
-Select an installed game and choose **Settings → Open data folder** to find the files it uses. Linked games keep their original data location even after a launcher-managed update.
+Select an installed game and choose **Settings → Game files** to see and open the files it uses. It shows whether the game disc and Disc 2 maps were found and lets you change either. You can also drop a replacement on that screen. On Mac, use **Settings → Open data folder**. Game settings save as you change them. Games you added keep their original data location even after a launcher-managed update.
 
 On the first upgrade from a standalone copy marked with `portable.txt`, new games and extracted discs go into a **Halo Reloaded** folder beside the original executable. An existing library keeps its selected location. The desktop launcher and its preferences stay per-user.
 
-For individual Halo 3 Marketplace packs, close the game and choose **Halo 3 → Settings → Marketplace DLC → Open DLC folder**. Copy your original STFS packages directly into this folder and restart the game. The launcher uses the installation's active DLC path, including for linked copies. The ODST Disc 2 picker accepts disc media separately.
+For individual Halo 3 Marketplace packs, close the game and choose **Halo 3 → Settings → Marketplace DLC → Open DLC folder**. Copy your original STFS packages directly into this folder and restart the game. The launcher uses the installation's active DLC path, including for copies you added. The ODST Disc 2 picker accepts disc media separately.
 
-To import a Halo 3 Forge map, close the game and choose **Halo 3 → Settings → Open Forge folder**. This creates the shared `forge` folder if needed. Copy the plain `.blf` file directly into it, then start Halo 3 and select the variant in Forge or Custom Games. Its base map must be installed.
+To import a Halo 3 Forge map, close the game and choose **Halo 3 → Settings → Forge folder**. This creates the shared `forge` folder if needed. Copy the plain `.blf` file directly into it, then start Halo 3 and select the variant in Forge or Custom Games. Its base map must be installed.
 
-### Update a linked game
+### Update a game you added
 
-Select an installed game and click the refresh icon above **Play** to check just that game. It stays visible when the game is up to date. **Menu → Games → Check for game updates** checks all installed games. If a linked AppImage has no readable version, check the proposed version before accepting.
+Select an installed game and click the refresh icon above **Play** to check just that game. It stays visible when the game is up to date. **Menu → Games → Check for game updates** checks all installed games. If an AppImage you added has no readable version, check the proposed version before accepting.
 
-Choose **Stable** or **Beta** in **Menu → General** for the selected game, or in **Menu → Games** for either title. Stable checks only regular releases. Beta checks only beta builds. Changing a branch saves it immediately and checks the installed game when online. You can also use **Settings → Update channel** for one game or **Install Options → Update channel** before installing. A linked game starts with the standalone launcher's saved channel, or infers Beta from a beta version.
+Choose **Stable** or **Beta** in **Menu → General** for the selected game, or in **Menu → Games** for either title. Stable checks only regular releases. Beta checks only beta builds. Changing a branch saves it immediately and checks the installed game when online. You can also use **Settings → Channel** for one game or **Install Options → Channel** before installing. A game you added starts with the standalone launcher's saved channel, or infers Beta from a beta version.
 
 Changing branches leaves your installed games in place until you confirm a version. The launcher warns you if a switch would install an older build. Repair always uses the version already installed. **Menu → Help → Launcher updates** controls the launcher itself separately.
 
@@ -105,7 +105,7 @@ The first update downloads a verified program into the Halo Reloaded library and
 
 ![Profile picker and Create Profile card](docs/profiles.png)
 
-Select your name at the top left or choose **Menu → Profiles → Switch profile**. Pick a card to switch immediately, or choose **Create Profile**, enter a gamertag and select **Use profile**. **Edit Profile** opens the current player's details and recovery tools. You can do this before installing either game. The choice carries over to both games, including linked copies, and survives an update, repair or reinstall. Choose **Player 1** to use the built-in player.
+Select your name at the top left or choose **Menu → Profiles → Switch profile**. Pick a card to switch immediately, or choose **Create Profile**, enter a gamertag and select **Use profile**. **Edit Profile** opens the current player's details and recovery tools. You can do this before installing either game. The choice carries over to both games, including copies you added, and survives an update, repair or reinstall. Choose **Player 1** to use the built-in player.
 
 Halo Reloaded reads the previous per-game selections. A named profile takes precedence over the old default. If both games had different names, the last selected game's name wins and both remain in the picker. On a fresh library, a saved native preference or a single known player can supply the initial name. With several names and no preference, choose one in the picker.
 
@@ -176,7 +176,7 @@ Local backups are stored under `recovery/backups` in the per-user state folder b
 - The score beside the gamertag adds the selected player's readable achievement points from installed games. Achievement counts and completion refer to the selected game. Playtime counts successful sessions started here. A dash means a value is unavailable.
 - Each game's **Settings** reads its release manifest. Changes apply to that game's configuration. The orange update button shows the offered version and progress.
 - **Menu → Help → Work offline** disables launcher release checks and downloads. Installed games and rebuilding local setup data remain available. This preference does not change a game's network settings.
-- A managed update retains one previous program version. Switch back from **Settings**. If the game reports that prepared data needs refreshing, use **Prepare existing folder**. **Repair game files** downloads a verified copy of the installed version when online and rebuilds data from local media.
+- A managed update retains one previous program version. Switch back from **Settings**. If the game reports that prepared data needs refreshing, choose **Set up**. **Repair game files** downloads a verified copy of the installed version when online and rebuilds data from local media.
 - **Remove game** removes managed programs. On Windows and Linux, **Menu → Help → Uninstall Halo Reloaded** also removes the registered launcher and its shortcuts. Windows restores the original game shortcuts. If a desktop name is taken, the saved copy stays in `%LOCALAPPDATA%\Programs\Halo Reloaded\launcher\Original desktop shortcuts`. On Mac, quit the launcher and move **Halo Reloaded.app** to the Trash. Your disc content, generated data, profiles, settings and saves stay in place.
 
 ## Files and integration
@@ -215,6 +215,7 @@ dotnet build Tests/HaloReloaded.Tests.csproj -c Release -m:1 -p:BuildInParallel=
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-shortcuts
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-menu-ui
+dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-ux
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-upgrade-ui
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-linked-updates
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-game-offers
@@ -225,7 +226,7 @@ dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --screens out/screens
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-releases
 ```
 
-The default suite uses temporary fixtures and a test child process. Clear any custom `HALO3_DATA` or `ODST_DATA` environment variables before testing portable discovery. The headless suite drives the real controls with software rendering, including cancellation and player switching. The profile suite checks recovery, backup rotation, interrupted writes, conflicting copies, portable imports and consent before replacing files. `--check-linked-updates` runs the isolated linked-game tests. `--check-game-offers` compares the current library with the live feeds without downloading any game or changing the library. The optional release check downloads and validates both platforms' packages sequentially and never executes a downloaded tool.
+The default suite uses temporary fixtures and a test child process. Clear any custom `HALO3_DATA` or `ODST_DATA` environment variables before testing portable discovery. The headless suite drives the real controls with software rendering, including cancellation and player switching. `--check-ux` covers setup, cancelling, settings, game files, crashes and keyboard use. Give it a folder to save each screen, and a font name to see the layout without Conduit, for example `--check-ux out/ux Arial`. The profile suite checks recovery, backup rotation, interrupted writes, conflicting copies, portable imports and consent before replacing files. `--check-linked-updates` runs the isolated linked-game tests. `--check-game-offers` compares the current library with the live feeds without downloading any game or changing the library. The optional release check downloads and validates both platforms' packages sequentially and never executes a downloaded tool.
 
 The optional standalone handoff tests use local checkouts of the two games with the Halo Reloaded upgrade action. They use `halo-3-reloaded` (or `halo-3`) and `odst-reloaded` next to this repository by default. To specify other locations, use these commands with the actual paths.
 

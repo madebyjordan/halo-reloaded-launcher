@@ -31,6 +31,8 @@ internal sealed class Fixtures : IPackages, IGameProcess
     public bool FailNext;
     public bool InvalidPackage;
     public bool Pause;
+    public string Notes = "";
+    public Action<double, string>? Live;
     public Title? PauseOnly;
     public bool PauseUpdate;
     public TaskCompletionSource<bool> ResumeDownload = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -88,7 +90,7 @@ internal sealed class Fixtures : IPackages, IGameProcess
             return lookup.Task;
         }
         string v = exact ?? (beta ? BetaVersion : null) ?? Version;
-        return Task.FromResult(new Release(title, v, title.Asset(v, OperatingSystem.IsWindows()), 1024, null));
+        return Task.FromResult(new Release(title, v, title.Asset(v, OperatingSystem.IsWindows()), 1024, null) { Notes = Notes });
     }
 
     public static Dictionary<string, string> Files(Title t, string version, bool win)
@@ -157,10 +159,12 @@ internal sealed class Fixtures : IPackages, IGameProcess
         if (command.Arguments[0] == "--prepare")
         {
             progress?.Invoke(.681, "Preparing");
+            Live = progress;
             if (Pause && (PauseOnly == null || PauseOnly == title)) await Continue.Task.WaitAsync(token);
             if (FailNext)
             {
                 FailNext = false;
+                if (command.ManagedData != null) Write(command.ManagedData, "setup.log", "details");
                 return new(1, "No files committed");
             }
             if (command.ManagedData != null)

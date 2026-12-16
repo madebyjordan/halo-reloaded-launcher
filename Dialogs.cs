@@ -1,9 +1,12 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using static HaloReloaded.Paper;
 using Games = HaloReloaded.Title;
 
@@ -27,25 +30,58 @@ internal sealed partial class LauncherWindow
             Width = width, Height = 44, Background = Ink(accent ? "#284C7794" : "#0BABCDEF"),
             BorderBrush = Ink(accent ? Highlight : "#29475C73"), BorderThickness = new Thickness(accent ? 2 : 0, 0, 0, 0)
         }, 0, 0);
-        row.At(Label(text, 23, accent ? Highlight : White, width: width - 58), 14, 8);
-        row.At(Label("›", 27, Highlight), width - 26, 4);
+        // An arrow means there is another step. Buttons that only close the dialog have none.
+        bool closes = text is "OK" or "Cancel" or "Done" or "Later" or "Skip" or "Exit" or "Keep going" or "Copy details" ||
+            text.StartsWith("Back to") || text.StartsWith("Stop");
+        row.At(Label(text, 23, accent ? Highlight : White, width: width - (closes ? 28 : 58)), 14, 8);
+        if (!closes) row.At(Label("›", 27, Highlight), width - 26, 4);
         return Hit(text, row, () => Safely(action));
     }
 
-    private StackPanel Panel(string title, string? intro = null, bool closable = true)
+    // Enter presses this button as soon as the dialog opens. Keep it to actions that are safe to press
+    // by accident. Never use it where a profile or save is replaced, removed or sent to another device.
+    private static Button OnEnter(Button button)
     {
-        var panel = new StackPanel { Spacing = 7, Width = 600 };
+        button.Classes.Add(EnterAction);
+        return button;
+    }
+
+    private static StackPanel Side(Control left, Control right) => new()
+    {
+        Orientation = Orientation.Horizontal, Spacing = 8, Children = { left, right }
+    };
+
+    private static TextBlock RowText(Button row) => ((Canvas)row.Content!).Children.OfType<TextBlock>().First();
+
+    // Space groups related rows. The rows name themselves.
+    private static Control Gap() => new Border { Height = 9 };
+
+    private StackPanel Panel(string title, string? intro = null, bool closable = true, Action? back = null)
+    {
+        var panel = new StackPanel { Spacing = 7, Width = 600, Tag = back };
         var head = Surface(600, 52);
         head.At(Label(title, 35, White, FontWeight.Bold, width: 530), 0, 1);
-        if (closable) head.At(TextButton("Close", Dismiss, Gray, 21), 546, 8);
+        if (closable)
+        {
+            var leave = head.Within(TextButton(back == null ? "Close" : "Back", Leave, Gray, 21), 546, 8, 600);
+            leave.Classes.Add(LeaveAction);
+        }
         panel.Children.Add(head);
         if (!string.IsNullOrEmpty(intro)) panel.Children.Add(Info(intro));
         return panel;
     }
 
-    private void ShowModal(StackPanel panel)
+    private const string EnterAction = "enter", LeaveAction = "leave";
+    private Action? modalBack, keepEdits;
+    // A dialog that asks for files accepts them dropped on it. Other questions must be answered first.
+    private bool modalTakesFiles;
+    private Title? filesFor;
+
+    private void ShowModal(StackPanel panel, bool takesFiles = false)
     {
         Dismiss();
+        modalTakesFiles = takesFiles;
+        modalBack = panel.Tag as Action;
         var box = new Border
         {
             Background = Ink("#FC0E161F"), BorderBrush = Ink(Highlight), BorderThickness = new Thickness(0, 3, 0, 0),
@@ -57,23 +93,59 @@ internal sealed partial class LauncherWindow
         canvas.IsHitTestVisible = false;
         KeyboardNavigation.SetTabNavigation(modal, KeyboardNavigationMode.Cycle);
         stage.Children.Add(modal);
-        modal.Focus();
+        // The rows join the window on the first layout. Nothing inside can take focus before that.
+        UpdateLayout();
+        if (panel.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains(EnterAction)) is not { } button ||
+            !button.Focus()) modal.Focus();
     }
 
     private void Dismiss()
     {
         ClearSyncPreview();
         launcherStatus = null;
+        modalBack = null;
+        modalTakesFiles = false;
+        filesFor = null;
         if (modal != null) stage.Children.Remove(modal);
         modal = null;
         canvas.IsHitTestVisible = true;
         canvas.Focus();
+        KeepEdits();
+    }
+
+    // Escape and the top-right button return to the previous dialog when there is one.
+    private void Leave()
+    {
+        var next = modalBack ?? Dismiss;
+        Run(() => { next(); return Task.CompletedTask; }, keepEdits == null ? "Something went wrong" : NotSaved);
+    }
+
+    private const string NotSaved = "Settings weren’t saved";
+
+    private void KeepEdits()
+    {
+        var save = keepEdits;
+        keepEdits = null;
+        save?.Invoke();
+    }
+
+    private bool MoveDialogFocus(bool down)
+    {
+        var stops = modal!.GetVisualDescendants().OfType<Control>().Where(c => c.IsEffectivelyVisible && c.IsEffectivelyEnabled &&
+            (c is ComboBox or Slider or TextBox || c is Button b && b.Focusable && AutomationProperties.GetName(b) != null)).ToArray();
+        if (stops.Length == 0) return false;
+        int at = Array.FindIndex(stops, c => c.IsFocused);
+        // Close or Back comes first. Start on the first row instead.
+        int first = Math.Max(0, Array.FindIndex(stops, c => !c.Classes.Contains(LeaveAction)));
+        int next = at < 0 ? (down ? first : stops.Length - 1) : at + (down ? 1 : -1);
+        stops[(next + stops.Length) % stops.Length].Focus(NavigationMethod.Tab);
+        return true;
     }
 
     private void Message(string title, string message)
     {
-        var panel = Panel(title, message);
-        panel.Children.Add(Row("OK", Dismiss, true));
+        var panel = Panel(title, message, closable: false);
+        panel.Children.Add(OnEnter(Row("OK", Dismiss, true)));
         ShowModal(panel);
     }
 
@@ -87,7 +159,7 @@ internal sealed partial class LauncherWindow
         var panel = Panel("Uninstall Halo Reloaded?",
             "Remove the launcher, its shortcuts and managed game programs. " +
             (OperatingSystem.IsWindows() ? "Restore saved desktop shortcuts. " : "") +
-            "Keep disc files, settings, player profiles and saves. Linked games stay installed.");
+            "Keep disc files, settings, player profiles and saves. Your own copies of the games stay installed.");
         panel.Children.Add(Row("Cancel", Dismiss));
         panel.Children.Add(Row("Uninstall", () =>
         {
@@ -100,6 +172,15 @@ internal sealed partial class LauncherWindow
         ShowModal(panel);
     }
 
+    // "Linked" reads as account linking. Say where the program came from instead.
+    private static string Origin(Installation game) => game.Managed ? "Installed here" : "Your own copy";
+    private static bool VersionKnown(Installation game) => HaloReloaded.Tag.Parse(game.Version) != null;
+    private static string VersionName(Installation game) => VersionKnown(game) ? game.Version : "Unknown version";
+
+    // Only what sets this copy apart. A normal installation needs no description.
+    private static string Summary(Installation game) => string.Join("   ·   ",
+        new[] { VersionKnown(game) ? game.Version : null, game.Managed ? null : Origin(game) }.OfType<string>());
+
     private void Manage()
     {
         var panel = Panel("Manage games");
@@ -107,8 +188,7 @@ internal sealed partial class LauncherWindow
         {
             if (State[t].Install is { } installation)
             {
-                panel.Children.Add(Info(t.Name + "  ·  " + (installation.Managed ? "Installed" : "Linked") + "\n" + installation.Entry));
-                panel.Children.Add(Row(t.Name + " settings and maintenance", () =>
+                panel.Children.Add(Row(t.Name + " settings", () =>
                 {
                     Dismiss();
                     Select(t, false);
@@ -118,7 +198,7 @@ internal sealed partial class LauncherWindow
             else
             {
                 panel.Children.Add(Row("Install " + t.Name, () => BeginSetup(t), true));
-                panel.Children.Add(Row("Link existing " + t.Name, () => Run(() => BrowseInstall(t))));
+                panel.Children.Add(Row("Use existing " + t.Name, () => UseExisting(t)));
             }
         }
         ShowModal(panel);
@@ -127,10 +207,7 @@ internal sealed partial class LauncherWindow
     private void ShowImportedGames()
     {
         var panel = Panel("Welcome to Halo Reloaded",
-            "You can now update linked games here. Settings, profiles and saves stay in their existing locations.");
-        foreach (var t in engine.Store.Titles)
-            if (State[t].Install is { } game)
-                panel.Children.Add(Info(t.Name + (game.Managed ? "   ·   Installed" : "   ·   Linked") + "\n" + game.Entry));
+            "Your settings, profiles and saves stay where they are.", closable: false);
         panel.Children.Add(Row("Continue as " + engine.Profiles.Name, Dismiss, true));
         panel.Children.Add(Row("Manage games", Manage));
         ShowModal(panel);
@@ -150,25 +227,20 @@ internal sealed partial class LauncherWindow
             }
         }
         if (candidates.Count == 0) return;
-        var panel = Panel("Existing games found", "Link these games to play and update them here. Your original installations and saves stay in place.");
-        foreach (var pair in candidates)
-        {
-            panel.Children.Add(Info(pair.path));
-            panel.Children.Add(Row("Link " + pair.title.Name, () => LinkExisting(pair.title, pair.path), true));
-        }
-        if (candidates.Count > 1) panel.Children.Add(Row("Link both", () =>
+        var panel = Panel(candidates.Count == 1 ? candidates[0].title.Name + " is already on this computer" :
+            "Your games are already on this computer",
+            "Nothing is moved or copied.", closable: false);
+        if (candidates.Count > 1) panel.Children.Add(Row("Add both games", () =>
         {
             foreach (var (title, path) in candidates) LinkExisting(title, path);
-        }));
+        }, true));
+        foreach (var pair in candidates)
+        {
+            panel.Children.Add(Row("Add " + pair.title.Name, () => LinkExisting(pair.title, pair.path), candidates.Count == 1));
+            panel.Children.Add(Info(pair.path));
+        }
         panel.Children.Add(Row("Skip", Dismiss));
         ShowModal(panel);
-    }
-
-    private async Task BrowseInstall(Title title)
-    {
-        string? path = await Pick("Choose " + title.Name + (engine.Store.IsMac ? ".app" :
-            OperatingSystem.IsWindows() ? " launcher" : " AppImage or AppRun"), false, true);
-        if (path != null) LinkExisting(title, path);
     }
 
     private void LinkExisting(Title title, string path)
@@ -215,45 +287,80 @@ internal sealed partial class LauncherWindow
         Message(title, "Open this path in your file manager.\n" + path);
     });
 
+    private static Button SmallButton(string name, string text, Action action) => Hit(name, new Border
+    {
+        Width = 84, Height = 36, Background = Ink("#1C2528"), BorderBrush = Ink("#3C474C"),
+        BorderThickness = new Thickness(1), Child = Label(text, 18, MenuBlue, align: TextAlignment.Center)
+    }, action);
+
+    // One line per thing the game reads: what it is, whether it is there, and where.
+    private static Control FileCard(string name, string? path, bool good, string? note, params Button[] buttons)
+    {
+        bool located = !string.IsNullOrEmpty(path);
+        double height = located ? 66 : 48;
+        var view = Surface(600, height);
+        view.At(new Border { Width = 600, Height = height, Background = Ink("#0BABCDEF") }, 0, 0);
+        var title = view.At(Label(name, 22), 14, located ? 7 : 10);
+        double right = 592;
+        foreach (var button in buttons.Reverse())
+        {
+            view.At(button, right -= Breadth(button), (height - 36) / 2);
+            right -= 7;
+        }
+        double after = 28 + Breadth(title);
+        if (good) view.At(Tick("#AFD8BB"), after, located ? 14 : 17);
+        else if (note != null)
+        {
+            bool problem = note is Missing or Incomplete;
+            view.At(Label(note, 19, problem ? AttentionColor : "#B3C5D9", width: Math.Max(40, right - after)), after, located ? 9 : 12);
+        }
+        if (located)
+        {
+            var location = view.At(Label(path!, 17, "#8095A8", width: right - 14), 14, 36);
+            location.TextTrimming = TextTrimming.PathSegmentEllipsis;
+            ToolTip.SetTip(location, path);
+        }
+        AutomationProperties.SetName(view, string.Join(". ", new[] { name, good ? "Found" : note, path }.OfType<string>()));
+        return view;
+    }
+
+    private const string Missing = "Missing", Incomplete = "Some achievements missing";
+
+    private void Connect(Title t, string folder, bool maps)
+    {
+        bool overview = filesFor == t;
+        engine.Reconnect(t, folder, maps);
+        records.Clear();
+        profileHealth = null;
+        Dismiss();
+        Draw();
+        ReadPlayers(refreshBehindDialog: true);
+        CheckProfileHealth();
+        if (overview) GameFolders();
+    }
+
     private void GameFolders()
     {
         if (Installed is not { } game) return;
         var t = selected;
+        string? disc = engine.Reclaim(t);
+        game = Installed;
         var paths = engine.Store.Paths(t, game);
-        string? disc = engine.Store.ResolveDisc(t);
-        var panel = Panel(t.Name + " folders", "Use existing files where they are. No ISO is needed if the extracted disc is complete.");
-        void Open(string label, string path) => panel.Children.Add(Row(label, () => OpenGameFolder(path)));
-        void Connect(string folder, bool maps)
-        {
-            engine.Reconnect(t, folder, maps);
-            records.Clear();
-            profileHealth = null;
-            Draw();
-            ReadPlayers(refreshBehindDialog: true);
-            CheckProfileHealth();
-            GameFolders();
-        }
-        void Browse(bool maps) => Run(async () =>
-        {
-            string? path = await Pick(maps ? "DLC or odst_mythic folder" : "Game disc, maps or data folder", true);
-            if (path != null && !closing && selected == t && Installed == game) Connect(path, maps);
-        });
-        var player = engine.Profiles[t];
-        panel.Children.Add(Info($"Local profile ? {player.Name}\n{player.Paths.Profiles}\nGame data\n{paths.Data}"));
-        panel.Children.Add(Row("Switch profile", () => { Dismiss(); SwitchProfile(); }));
-        panel.Children.Add(Info("Game disc\n" + (disc ?? "Not found. Select the folder containing default.xex and maps.")));
-        if (disc != null)
-        {
-            if (disc != game.Disc) panel.Children.Add(Row("Use detected game disc", () => Connect(disc, false), true));
-            Open("Open disc folder", disc);
-        }
-        panel.Children.Add(Row("Locate extracted game disc", () => Browse(false)));
+        var panel = Panel(t.Name + " files", back: ShowSettings);
+        bool Current(Control view) => !closing && selected == t && Installed == game && view.Parent == panel;
+        Button Open(string name, string path) => SmallButton(name, "Open", () => OpenGameFolder(path));
+
+        var locate = SmallButton("Locate extracted game disc", disc == null ? "Folder" : "Change", () => ChooseFiles(t, true));
+        panel.Children.Add(FileCard("Game disc", disc ?? game.Disc, disc != null, Missing, disc != null ? [Open("Open disc folder", disc), locate] :
+            game.Managed ? [locate, SmallButton("Choose game disc ISO", "ISO", () => ChooseFiles(t, false))] : [locate]));
+
         if (t == Games.Halo3)
         {
-            var status = Info("Checking Disc 2 files?\n" + paths.Dlc);
-            var recovery = new StackPanel { Spacing = 7 };
-            panel.Children.Add(status);
-            panel.Children.Add(recovery);
+            Button OpenMaps() => SmallButton("Open DLC folder", "Open", () => OpenGameFolder(paths.Data, dlc: paths.Dlc));
+            Button Find(string text) => SmallButton("Locate installed DLC", text, FindMaps);
+            void Add() { BeginSetup(t); PickMaps(); }
+            var extra = FileCard("Disc 2 maps", paths.Dlc, false, null, OpenMaps(), Find("Change"));
+            panel.Children.Add(extra);
             Run(async () =>
             {
                 var legacy = Path.Combine(engine.Store.UserData, t.UnixName);
@@ -265,63 +372,82 @@ internal sealed partial class LauncherWindow
                     if (!found || count is not > 49)
                         alternate = GamePaths.FindDlc(paths.Data, true) ?? GamePaths.FindDlc(legacy, true)
                             ?? (found ? null : GamePaths.FindDlc(legacy));
-                    return (found, count, alternate);
+                    return (found, count, ProfileFiles.Paths.Equals(alternate, paths.Dlc) ? null : alternate);
                 });
-                if (closing || selected != t || Installed != game || status.Parent != panel) return;
-                status.Text = (maps ? "Disc 2 maps installed" : "Disc 2 maps not found") + "\n" + paths.Dlc +
-                    (total != null ? $"\nDLC catalogue ? {total} achievements" :
-                        maps ? "\nMissing or unreadable 4D5307E6.spa. Locate the complete Disc 2 folder to restore the expanded list." : "");
-                if (other != null && !ProfileFiles.Paths.Equals(other, paths.Dlc))
-                {
-                    recovery.Children.Add(Info("Other Disc 2 folder found\n" + other));
-                    recovery.Children.Add(Row("Use detected Disc 2 maps", () => Connect(other, true)));
-                }
+                if (!Current(extra)) return;
+                Button Use(string text) => SmallButton("Use detected Disc 2 maps", text, () => Connect(t, other!, true));
+                var card = maps && total != null ? FileCard("Disc 2 maps", paths.Dlc, true, null, OpenMaps(), Find("Change")) :
+                    maps ? FileCard("Disc 2 maps", paths.Dlc, false, Incomplete, OpenMaps(), other != null ? Use("Fix") :
+                        game.Managed ? SmallButton("Choose Disc 2 ISO", "Fix", Add) : Find("Change")) :
+                    other != null ? FileCard("Disc 2 maps", other, false, "Found", Use("Use")) :
+                    FileCard("Disc 2 maps", null, false, "Optional", game.Managed
+                        ? [Find("Find"), SmallButton("Choose Disc 2 ISO", "Add", Add)] : [Find("Find")]);
+                if (maps && total == null) ToolTip.SetTip(card, "4D5307E6.spa is missing. Add the maps again from the complete Disc 2.");
+                panel.Children[panel.Children.IndexOf(extra)] = card;
             });
-            panel.Children.Add(Row("Locate installed DLC", () => Browse(true)));
-            panel.Children.Add(Row("Open DLC folder", () => OpenGameFolder(paths.Data, dlc: paths.Dlc)));
         }
-        Open("Open game data", paths.Data);
-        Open("Open profiles", engine.Profiles[t].Paths.Profiles);
-        Open("Open library", State.Root);
-        panel.Children.Add(Row("Done", Dismiss));
-        ShowModal(panel);
+        var player = engine.Profiles[t];
+        panel.Children.Add(FileCard("Profile", player.Paths.Profiles, false, player.Name, Open("Open profiles", player.Paths.Profiles),
+            SmallButton("Switch profile", "Switch", () => { Dismiss(); SwitchProfile(); })));
+        panel.Children.Add(FileCard("Game data", paths.Data, false, null, Open("Open game data", paths.Data)));
+        ShowModal(panel, takesFiles: true);
+        filesFor = t;
+
+        void FindMaps() => Run(async () =>
+        {
+            string? path = await Pick("DLC or odst_mythic folder", true);
+            if (path == null || closing || selected != t || Installed != game) return;
+            // Maps in the installed layout are used where they are. A raw Disc 2 has to be imported.
+            if (GamePaths.FindDlc(path) != null || GamePaths.HasMarketplacePackages(path)) Connect(t, path, true);
+            else await UseFiles([path]);
+        }, "Those aren’t the Disc 2 maps");
+    }
+
+    private void ChooseFiles(Title t, bool folder) => Run(async () =>
+    {
+        string? path = await Pick(t.Media + (folder ? " folder" : " ISO"), folder);
+        if (path != null && !closing && selected == t) await UseFiles([path]);
+    }, WrongDisc);
+
+    private void DiscMissing(Title t, Action? back = null)
+    {
+        var panel = Panel(t.Name + " files missing", State[t].Install?.Disc, back: back);
+        panel.Children.Add(Row("Choose folder", () => ChooseFiles(t, true), true));
+        panel.Children.Add(Row("Choose ISO", () => ChooseFiles(t, false)));
+        ShowModal(panel, takesFiles: true);
     }
 
     private void ShowSettings()
     {
         if (Installed is not { } game) return;
         var t = selected;
+        bool halo = t == Games.Halo3;
         var paths = engine.Store.Paths(t, game);
-        var panel = Panel(t.Name + " settings", game.Version + (game.Managed ? "" : "  ·  Linked") +
-            "  ·  " + State[t].Branch);
-        var folders = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        folders.Children.Add(Row("Open data folder", () => OpenGameFolder(paths.Data), width: t == Games.Halo3 ? 296 : 600));
-        if (t == Games.Halo3)
-            folders.Children.Add(Row("Open Forge folder", () => OpenGameFolder(paths.Data, forge: true), width: 296));
-        panel.Children.Add(folders);
-        if (!engine.Store.IsMac) panel.Children.Add(Row("Game folders", GameFolders));
-        if (t == Games.Halo3)
-            panel.Children.Add(Row("Marketplace DLC", () =>
-            {
-                var dlc = Panel("Marketplace DLC", "Close Halo 3 and copy your original Halo 3 Marketplace package files (STFS) directly into this folder. Keep the files intact and restart the game.\n\n" +
-                    paths.Dlc + "\n\nFor the ODST Disc 2 ISO, use the separate Disc 2 setup option.");
-                dlc.Children.Add(Row("Open DLC folder", () => OpenGameFolder(paths.Data, dlc: paths.Dlc), true));
-                dlc.Children.Add(Row("Back to settings", ShowSettings));
-                ShowModal(dlc);
-            }));
-        var fields = Setting.Load(t, game);
-        foreach (var group in fields.GroupBy(f => f.Group))
-            panel.Children.Add(Row(group.Key, () => GroupSettings(group.Key, group.ToList(), paths.Config)));
-        if (!State.Offline)
-            panel.Children.Add(Row("Check for game updates", () => CheckReleases(true, t)));
-        panel.Children.Add(Row("Update channel   ·   " + State[t].Branch, SelectChannel));
+        var panel = Panel(t.Name + " settings", Summary(game));
+        void Rows(params (string Text, Action Open)[] rows)
+        {
+            foreach (var pair in rows.Chunk(2))
+                // A long beta version needs the full width.
+                if (pair.Length == 2 && pair.All(p => p.Text.Length <= 22))
+                    panel.Children.Add(Pair(pair[0].Text, pair[0].Open, pair[1].Text, pair[1].Open));
+                else
+                    foreach (var (text, open) in pair) panel.Children.Add(Row(text, open));
+            panel.Children.Add(Gap());
+        }
+
+        Rows(Setting.Load(t, game).GroupBy(f => f.Group).Select(group =>
+            (group.Key, (Action)(() => GroupSettings(group.Key, group.ToList(), paths.Config)))).ToArray());
+
+        var updates = new List<(string, Action)>();
+        if (!State.Offline) updates.Add(("Check for updates", () => CheckReleases(true, t)));
+        updates.Add(("Channel   ·   " + State[t].Branch, () => SelectChannel(ShowSettings)));
         if (State[t].Previous is { } old && File.Exists(old.Entry))
-            panel.Children.Add(Row(old.Managed ? "Switch back to " + old.Version : "Use original game installation", () =>
+            updates.Add((old.Managed ? "Return to " + old.Version : "Use original copy", () =>
             {
                 var confirm = old.Managed
-                    ? Panel("Switch versions?", $"Switch {t.Name} from {game.Version} to {old.Version}. Keep your current data and settings.")
-                    : Panel("Use original installation?", $"Launch {t.Name} from the folder you linked instead of {game.Version}. Your account, profile and update channel stay the same.\n\n{old.Entry}");
-                confirm.Children.Add(Row(old.Managed ? "Switch version" : "Use original installation", () =>
+                    ? Panel("Switch versions?", $"{game.Version}   →   {old.Version}", back: ShowSettings)
+                    : Panel("Use original copy?", old.Entry, back: ShowSettings);
+                confirm.Children.Add(Row(old.Managed ? "Switch version" : "Use original copy", () =>
                 {
                     engine.Rollback(t);
                     offers.Remove(t.Id);
@@ -331,46 +457,62 @@ internal sealed partial class LauncherWindow
                 }, true));
                 ShowModal(confirm);
             }));
-        if (game.Managed)
+        Rows(updates.ToArray());
+
+        var files = new List<(string, Action)>();
+        // Mac has no file overview, so it keeps direct routes to the same places.
+        if (!engine.Store.IsMac) files.Add(("Game files", GameFolders));
+        files.Add((game.Managed ? "Repair game files" : "Open its setup", () => ConfirmRepair(t, game, ShowSettings)));
+        if (engine.Store.IsMac) files.Add(("Open data folder", () => OpenGameFolder(paths.Data)));
+        if (halo)
         {
-            if (t == Games.Halo3)
-                panel.Children.Add(Row(HasMaps ? "Manage ODST Disc 2 maps" : "Add ODST Disc 2 maps", () => { BeginSetup(t); ChooseMaps(); }));
-            panel.Children.Add(Row("Choose new disc source", () => BeginSetup(t)));
+            files.Add(("Forge folder", () => OpenGameFolder(paths.Data, forge: true)));
+            files.Add(("Marketplace DLC", () =>
+            {
+                var dlc = Panel("Marketplace DLC", "Close Halo 3, then copy your Marketplace package files here.\n" + paths.Dlc, back: ShowSettings);
+                dlc.Children.Add(Row("Open DLC folder", () => OpenGameFolder(paths.Data, dlc: paths.Dlc), true));
+                ShowModal(dlc);
+            }));
+            if (engine.Store.IsMac && game.Managed)
+                files.Add(("Disc 2 maps", () => { BeginSetup(t); ChooseMaps(); }));
         }
-        panel.Children.Add(Row(game.Managed ? "Repair game files" : "Open existing setup", () => ConfirmRepair(t, game)));
-        panel.Children.Add(Row(game.Managed ? "Remove game" : "Unlink game", () => ConfirmRemoval(t, game)));
+        Rows(files.ToArray());
+
+        (string, Action) remove = (game.Managed ? "Remove game" : "Remove from launcher", () => ConfirmRemoval(t, game));
+        Rows(game.Managed ? [("Use another disc", () => BeginSetup(t)), remove] : [remove]);
+        panel.Children.RemoveAt(panel.Children.Count - 1);
         ShowModal(panel);
     }
 
-    private void ConfirmRepair(Title t, Installation game)
+    private void ConfirmRepair(Title t, Installation game, Action? back = null)
     {
-        if (game.Managed && !t.ValidDisc(game.Disc)) { BeginSetup(t); return; }
-        var confirm = Panel("Repair " + t.Name, !game.Managed ? "Use the original setup and repair tools for this linked game." :
-            State.Offline ? "Rebuild prepared data with your installed tools and local disc folder." :
-            "Verify a fresh copy of this version and rebuild game data. Your profiles, settings and saves stay in place.");
+        if (game.Managed && engine.Reclaim(t) == null) { DiscMissing(t, back); return; }
+        var confirm = Panel("Repair " + t.Name + "?", game.Managed ? "Your saves and settings are kept." : "This is your own copy. Repair it in its own setup.",
+            back: back);
         confirm.Children.Add(Row(game.Managed ? "Repair" : "Open setup", () => StartSingle(new(t, Operation.Repair)), true));
         ShowModal(confirm);
     }
 
-    private void SelectChannel()
+    private void SelectChannel(Action? back = null)
     {
-        var panel = Panel("Update channel", draft != null && engine.Store.IsMac
-            ? "Choose Beta to try the latest Mac builds, including versions released before the first stable Mac installer."
-            : "Choose the releases to offer for " + selected.Name + ". Installing a different version is a separate step.");
+        var t = selected;
+        var panel = Panel(t.Name + " channel", back: back);
         foreach (bool beta in new[] { false, true })
-            panel.Children.Add(Row(beta ? "Beta" : "Stable", () => SetBranch(selected, beta, true),
-                State[selected].Beta == beta));
+            panel.Children.Add(Row(beta ? "Beta" : "Stable", () =>
+            {
+                SetBranch(t, beta, true);
+                // A game that is being set up has no updates to check. Return to its options.
+                if (draft != null) back?.Invoke();
+            }, State[t].Beta == beta));
         ShowModal(panel);
     }
 
     private void ConfirmRemoval(Title t, Installation game)
     {
-        string verb = game.Managed ? "Remove" : "Unlink";
-        var panel = Panel($"{verb} {t.Name}?", game.Managed ?
-            "Remove managed program files only. Your disc files, saves, profiles and settings stay in place."
-            : "The original installation and all player data will stay where they are.");
-        panel.Children.Add(Row("Cancel", Dismiss));
-        panel.Children.Add(Row(verb, () =>
+        var panel = Panel(game.Managed ? $"Remove {t.Name}?" : $"Remove {t.Name} from the launcher?",
+            game.Managed ? "Your disc files, saves and settings are kept." : "Nothing is deleted.", closable: false, back: ShowSettings);
+        panel.Children.Add(Row("Cancel", ShowSettings));
+        panel.Children.Add(Row(game.Managed ? "Remove" : "Remove from launcher", () =>
         {
             engine.Remove(t);
             records.Remove(t.Id);
@@ -385,7 +527,30 @@ internal sealed partial class LauncherWindow
     {
         var values = Ini.Read(config);
         var changed = new Dictionary<string, string>();
-        var panel = Panel(selected.Name + "   /   " + group);
+        var panel = Panel(selected.Name + "   /   " + group, back: ShowSettings);
+        var saved = ((Canvas)panel.Children[0]).At(Label("Saved", 19, "#AFD8BB", width: 70, align: TextAlignment.Right), 450, 10);
+        saved.Opacity = 0;
+        var settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        var fade = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        void SaveNow() => Run(() => { Save(); return Task.CompletedTask; }, NotSaved);
+        settle.Tick += (_, _) => SaveNow();
+        fade.Tick += (_, _) => { fade.Stop(); saved.Opacity = 0; };
+        void Save()
+        {
+            settle.Stop();
+            if (changed.Count == 0) return;
+            var edits = changed.ToDictionary();
+            // A failed change is reported once. It must not block the way out.
+            changed.Clear();
+            try { Ini.Apply(config, edits); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                throw new IOException(e.Message, e);
+            }
+            saved.Opacity = 1;
+            fade.Stop();
+            fade.Start();
+        }
         foreach (var field in fields)
         {
             var value = values.GetValueOrDefault(field.Key, field.Default);
@@ -403,6 +568,9 @@ internal sealed partial class LauncherWindow
                     string text = e.NewValue.ToString("0.##", CultureInfo.InvariantCulture);
                     changed[field.Key] = text;
                     current.Text = text;
+                    // A slider passes through many values. Write the one it stops on.
+                    settle.Stop();
+                    settle.Start();
                 };
                 row.At(slider, 316, 3);
             }
@@ -416,14 +584,16 @@ internal sealed partial class LauncherWindow
                 };
                 combo.SelectionChanged += (_, _) =>
                 {
-                    if (combo.SelectedIndex >= 0) changed[field.Key] = field.Choices[combo.SelectedIndex].Value;
+                    if (combo.SelectedIndex < 0) return;
+                    changed[field.Key] = field.Choices[combo.SelectedIndex].Value;
+                    SaveNow();
                 };
                 row.At(combo, 324, 3);
             }
             panel.Children.Add(row);
         }
-        panel.Children.Add(Row("Save changes", () => { Ini.Apply(config, changed); ShowSettings(); }, true));
-        panel.Children.Add(Row("Back", ShowSettings));
         ShowModal(panel);
+        // Back, Escape and closing the launcher all write a change that is still waiting.
+        keepEdits = Save;
     }
 }

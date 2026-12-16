@@ -34,6 +34,8 @@ internal readonly record struct Tag(Version Number, int Beta) : IComparable<Tag>
 internal sealed record Release(Title Title, string Version, string Asset, long Size, string? Digest)
 {
     public string Url => $"https://github.com/{Title.Repo}/releases/download/{Version}/{Asset}";
+    public string Page => $"https://github.com/{Title.Repo}/releases/tag/{Version}";
+    public string Notes { get; init; } = "";
 
     public bool OfferedFor(Slot slot)
     {
@@ -123,7 +125,8 @@ internal sealed class Releases : IPackages
                 !assets.Any(a => a.GetProperty("name").GetString() == name + ".sha256")) continue;
             long size = file.GetProperty("size").GetInt64();
             if (size <= 0 || size > 512 * 1024 * 1024) continue;
-            best = new(title, version, name, size, file.TryGetProperty("digest", out var d) ? d.GetString() : null);
+            best = new(title, version, name, size, file.TryGetProperty("digest", out var d) ? d.GetString() : null)
+                { Notes = r.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "" };
             bestTag = tag;
         }
         if (best == null && target.IsMac() && !beta) throw new NoStableMacGame();

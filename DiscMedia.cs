@@ -60,6 +60,25 @@ internal static class DiscMedia
         throw new InvalidDataException(explanation + " Choose your " + (maps ? "ODST Disc 2" : title.Media) + " ISO.");
     }
 
+    internal readonly record struct Found(string Path, DiscKind Kind, long Bytes);
+
+    // For a dropped file or folder, where the player has not said which disc it is.
+    public static Found Inspect(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            foreach (var title in Title.All)
+                if (GamePaths.FindDisc(title, path) is { } folder)
+                    return new(folder, title == Title.Halo3 ? DiscKind.Halo3 : DiscKind.Campaign, 0);
+            return File.Exists(Path.Combine(path, "maps", "docks.map")) && File.Exists(Path.Combine(path, "maps", "armory.map"))
+                ? new(path, DiscKind.Mythic, Require(path, Title.Halo3, true)) : new(path, DiscKind.Unknown, 0);
+        }
+        if (!path.EndsWith(".iso", StringComparison.OrdinalIgnoreCase)) return new(path, DiscKind.Unknown, 0);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var (kind, bytes) = Identify(file);
+        return new(path, kind, bytes);
+    }
+
     private static (DiscKind Kind, long Bytes) Identify(Stream file)
     {
         Span<byte> header = stackalloc byte[28];

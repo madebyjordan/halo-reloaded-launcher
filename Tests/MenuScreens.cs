@@ -23,7 +23,7 @@ internal static partial class Tests
         Uri? opened = null;
         AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
             { UseHeadlessDrawing = false }).SetupWithoutStarting();
-        var window = new LauncherWindow(engine, automatic: false, picker: (_, folder, _) =>
+        var window = new LauncherWindow(engine, automatic: false, picker: (_, folder) =>
         {
             Check(folder, "install location asks for a folder");
             return Task.FromResult(newRoot);
@@ -191,15 +191,14 @@ internal static partial class Tests
             Press("Settings");
             if (!library.IsMac)
             {
-                Press("Game folders");
+                Press("Game files");
                 Check(ButtonFor("Locate extracted game disc") != null &&
                     (ButtonFor("Locate installed DLC") != null) == (title == Title.Halo3), "reconnect only applicable files");
                 Press("Open game data");
                 Check(openedFolder == data, "folder hub opens active player data");
-                Press("Done");
-                Press("Settings");
+                Press("Back");
             }
-            Press("Open data folder");
+            else Press("Open data folder");
             Check(openedFolder == data && (!linked || data == original) && !Directory.Exists(forge),
                 "offline settings open the game's active data folder without creating Forge");
             if (title == Title.Halo3)
@@ -210,17 +209,17 @@ internal static partial class Tests
                 Check(openedFolder == dlc && Directory.Exists(dlc) &&
                     dlc == Path.Combine(data, linked || library.IsMac ? "dlc" : "launcher-dlc"),
                     "Marketplace folder follows the program's active DLC path");
-                Press("Back to settings");
-                Press("Open Forge folder");
+                Press("Back");
+                Press("Forge folder");
                 Check(openedFolder == forge && Directory.Exists(forge), "create and open the shared Forge folder");
                 Fixtures.Write(forge, "map.blf");
                 success = false;
-                Press("Open Forge folder");
+                Press("Forge folder");
                 Check(File.ReadAllText(Path.Combine(forge, "map.blf")) == "sample" &&
                     window.GetVisualDescendants().OfType<TextBlock>().Any(b => b.Text?.Contains(forge) == true),
                     "a failed folder launch shows the full path and preserves existing maps");
             }
-            else Check(ButtonFor("Open Forge folder") == null && ButtonFor("Marketplace DLC") == null,
+            else Check(ButtonFor("Forge folder") == null && ButtonFor("Marketplace DLC") == null,
                 "ODST only exposes its data folder");
             window.Close();
         }

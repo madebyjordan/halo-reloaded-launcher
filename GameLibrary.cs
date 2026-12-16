@@ -63,6 +63,16 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         RefreshProfiles();
     }
 
+    // A disc folder that was moved or renamed, and that the library can identify by itself, needs no question.
+    public string? Reclaim(Title t)
+    {
+        string? disc = Store.ResolveDisc(t);
+        if (disc != null && State[t].Install is { Managed: true } game && disc != game.Disc && !Busy &&
+            !Store.IsMac && !Store.NeedsLibraryRecovery && !Recovery.Interrupted)
+            Store.Change(t, slot => slot with { Install = game with { Disc = disc }, LastDisc = disc });
+        return disc;
+    }
+
     public void Reconnect(Title t, string folder, bool maps)
     {
         if (Busy || Store.NeedsLibraryRecovery || Recovery.Interrupted || Store.IsMac)
@@ -204,9 +214,10 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         int last = -1;
         void Report(double amount, string message)
         {
-            int percent = (int)Math.Clamp(amount * 100, 0, 100);
-            if (percent == last && detail == message) return;
-            last = percent;
+            // Finer than the percentage on screen, so the bar keeps moving through a long step.
+            int step = (int)Math.Clamp(amount * 1000, 0, 1000);
+            if (step == last && detail == message) return;
+            last = step;
             detail = message;
             progress(new(Math.Clamp(amount, 0, 1), message));
         }
@@ -293,6 +304,32 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         Report(1, "Ready");
     }
 
+    private static DriveInfo? Volume(string path, DriveInfo[] drives)
+    {
+        string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
+        return drives.Where(d => canonical.StartsWith(d.Name, Windows
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).MaxBy(d => d.Name.Length);
+    }
+
+    // An estimate for the setup screen. It creates nothing, unlike the check that runs before an installation.
+    internal static (string Text, bool Enough)? DescribeSpace(string library, long disc, string saves, long data)
+    {
+        try
+        {
+            var drives = DriveInfo.GetDrives();
+            if (Volume(library, drives) is not { IsReady: true } drive) return null;
+            long needed = disc + (Volume(saves, drives)?.Name == drive.Name ? data : 0);
+            return DescribeSpace(drive.Name, needed, drive.AvailableFreeSpace);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    internal static (string Text, bool Enough) DescribeSpace(string drive, long needed, long free)
+    {
+        static string Gb(long bytes) => bytes < 100L << 30 ? $"{bytes / (double)(1L << 30):0.0} GB" : $"{bytes >> 30:N0} GB";
+        return ($"Needs {Gb(needed)}   ·   {Gb(free)} free on {drive}", needed <= free);
+    }
+
     private static void CheckSpace(params (string Path, long Bytes)[] folders)
     {
         var drives = DriveInfo.GetDrives();
@@ -301,9 +338,7 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         {
             if (bytes == 0) continue;
             Directory.CreateDirectory(path);
-            string canonical = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) + Path.DirectorySeparatorChar;
-            var drive = drives.Where(d => canonical.StartsWith(d.Name, Windows
-                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)).MaxBy(d => d.Name.Length);
+            var drive = Volume(path, drives);
             if (drive != null && drive.IsReady) required.Add((drive.Name, bytes));
         }
         RequireSpace(required, drive => new DriveInfo(drive).AvailableFreeSpace);

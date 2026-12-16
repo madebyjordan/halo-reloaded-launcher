@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -31,7 +32,7 @@ internal sealed partial class LauncherWindow : Window
     private string Highlight => selected.Id == Game.Halo3 ? Ice : "#E5CD7C";
     private readonly bool automatic;
     private readonly ILauncherUpdates? updater;
-    internal delegate Task<string?> FilePicker(string title, bool folder, bool launcher);
+    internal delegate Task<string?> FilePicker(string title, bool folder);
     private readonly FilePicker pickFile;
     private readonly Func<bool, Task<string?>> pickProfileFile;
     private readonly Func<Uri, Task<bool>> openUri;
@@ -57,12 +58,32 @@ internal sealed partial class LauncherWindow : Window
         stage.Children.Add(canvas);
         Content = new Viewbox { Stretch = Stretch.Uniform, Child = stage };
         KeyDown += HandleKeys;
+        AcceptDrops();
+        // Holding Enter must not run through the main action of the next dialog.
+        bool enterHeld = false;
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled |= enterHeld;
+            enterHeld = true;
+        }, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) => enterHeld &= e.Key != Key.Enter, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) => enterHeld = false;
         Closing += (_, e) =>
         {
+            try { KeepEdits(); }
+            catch (IOException error)
+            {
+                e.Cancel = true;
+                Message(NotSaved, Explain(error));
+                return;
+            }
             if (engine.Busy || launching || operation != null)
             {
                 e.Cancel = true;
-                if (!launching) operation?.Cancel();
+                if (launching) return;
+                if (profileJob || e.CloseReason == WindowCloseReason.OSShutdown) operation?.Cancel();
+                else ConfirmCancel(exit: true);
             }
             else if (!e.Cancel && !FinishLauncherUpdate()) e.Cancel = true;
         };
@@ -82,11 +103,11 @@ internal sealed partial class LauncherWindow : Window
         Draw();
     }
 
-    private async void Run(Func<Task> action)
+    private async void Run(Func<Task> action, string trouble = "Something went wrong")
     {
         try { await action(); }
         catch (OperationCanceledException) when (closing) { }
-        catch (Exception e) { if (!closing) Message("Halo Reloaded", Explain(e)); }
+        catch (Exception e) { if (!closing) Message(trouble, Explain(e)); }
     }
 
     private static string Explain(Exception e) => e switch
@@ -106,14 +127,20 @@ internal sealed partial class LauncherWindow : Window
             e.Handled = true;
             if (profileJob) operation?.Cancel();
             else if (recoveryRequired) return;
-            else if (modal != null) Dismiss();
-            else if (operation != null) operation.Cancel();
+            else if (modal != null) Leave();
+            else if (operation != null) ConfirmCancel();
             else if (page != Page.Library) CloseMenu();
             else if (draft != null) CancelSetup();
             else ShowMenu();
             return;
         }
-        if (modal != null || launching || operation != null) return;
+        if (modal != null)
+        {
+            if (e.Key is Key.Up or Key.Down && e.KeyModifiers == KeyModifiers.None)
+                e.Handled = MoveDialogFocus(e.Key == Key.Down);
+            return;
+        }
+        if (launching || operation != null) return;
         if (page != Page.Library)
         {
             HandleMenuKeys(e);
@@ -213,7 +240,7 @@ internal sealed partial class LauncherWindow : Window
             if (draft == null || page != Page.Library) Draw();
             if (checking == null || modal != checking) return;
             var panel = Panel("Game updates", results.Count == 0
-                ? "Install a game or link an existing copy to check for updates."
+                ? "Install a game or add one you already have to check for updates."
                 : string.Join("\n\n", results));
             foreach (var release in available)
             {
@@ -222,7 +249,8 @@ internal sealed partial class LauncherWindow : Window
                     "Update " + release.Title.Name;
                 panel.Children.Add(Row(action, () => ConfirmUpdate(release), true));
             }
-            panel.Children.Add(Row("OK", Dismiss, available.Count == 0));
+            var ok = Row("OK", Dismiss, available.Count == 0);
+            panel.Children.Add(available.Count == 0 ? OnEnter(ok) : ok);
             ShowModal(panel);
         }
     }
@@ -257,12 +285,12 @@ internal sealed partial class LauncherWindow : Window
             canvas.At(Label("Profile repaired", 19, "#AFD8BB"), 104, 117);
             canvas.At(TextButton("Undo", () => Safely(ConfirmUndo), Highlight, 19), 239, 117);
         }
-        if (menu) canvas.At(TextButton("Close Menu", CloseMenu, White), 1146, 71);
+        if (menu) canvas.Within(TextButton("Close Menu", CloseMenu, White), 1146, 71);
         else canvas.At(TextButton("Menu", ShowMenu, selected.Id == Game.Halo3 || setup ? Accent : "#B3ADBEAF",
             enabled: work == null), 1169, 71);
         if (State.Offline) canvas.At(Label("OFFLINE", 17, Gray), 1169, 104);
         else if (pendingLauncher != null && work == null)
-            canvas.At(TextButton("Update ready", ShowLauncherUpdates, Highlight, 18), 1118, 104);
+            canvas.Within(TextButton("Update ready", ShowLauncherUpdates, Highlight, 18), 1118, 104);
         if (menu) DrawMenu();
         else if (page == Page.Players) DrawProfiles();
         else if (progress) DrawProgress();
@@ -292,17 +320,23 @@ internal sealed partial class LauncherWindow : Window
             band.At(Label(gameName, 42, active ? White : Accent, width: game == null ? 444 : 221), 30, active ? 11 : 9);
             canvas.At(Hit(gameName, band, () => Select(t, true), work == null), 0, y);
             if (!active || game == null) continue;
-            string version = game.Version;
-            double versionWidth = Math.Min(135, Math.Max(40, version.Length * 10.4));
-            var label = canvas.At(Label(version, version.Length > 11 ? 21 : 24, Accent, width: versionWidth), 258, y + 21);
-            ToolTip.SetTip(label, version);
-            canvas.At(TextButton("Settings", () => Safely(ShowSettings), Accent, enabled: work == null), 258 + versionWidth + 25, y + 21);
+            double next = 258;
+            if (VersionKnown(game))
+            {
+                string version = game.Version;
+                var label = Label(version, version.Length > 11 ? 21 : 24, Accent);
+                label.Width = Math.Clamp(Breadth(label), Math.Clamp(version.Length * 10.4, 40, 135), 180);
+                canvas.At(label, next, y + 21);
+                ToolTip.SetTip(label, version);
+                next += label.Width + 25;
+            }
+            canvas.At(TextButton("Settings", () => Safely(ShowSettings), Accent, enabled: work == null), next, y + 21);
         }
         if (updating != null)
         {
             canvas.At(Update(updating.Version, () => { }, set => paintUpdate = set), 30, 477);
             paintUpdate?.Invoke(work?.Fraction ?? 0);
-            canvas.At(TextButton("Cancel", () => operation?.Cancel(), Gray), 339, 490);
+            canvas.At(TextButton("Cancel", () => ConfirmCancel(), Gray), 339, 490);
         }
         else if (Installed != null)
         {
@@ -335,7 +369,7 @@ internal sealed partial class LauncherWindow : Window
         if (launching || work != null) return;
         if (Installed == null) BeginSetup(selected);
         else if (Installed.NeedsSetup) SetupRequired();
-        else Run(Play);
+        else Run(Play, selected.Name + " couldn’t start");
     }
 
     private async Task Play()
@@ -349,6 +383,7 @@ internal sealed partial class LauncherWindow : Window
         launching = true;
         checks?.Cancel();
         ProfileHealth? blocked = null;
+        RunResult? crashed = null;
         string? warning = null;
         ProgressBar? shaders = null;
         bool finished = false;
@@ -377,20 +412,8 @@ internal sealed partial class LauncherWindow : Window
             Hide();
             var result = await engine.Play(selected, Progress);
             if (result.ExitCode == 78) SetupRequired();
-            else if (result.ExitCode == 6 && selected == HaloReloaded.Title.Halo3)
-            {
-                finished = true;
-                shaders = null;
-                string data = engine.Profiles[selected].Paths.Data;
-                var panel = Panel("Halo 3 closed unexpectedly", "Exit 6. Open the log folder and look for last-failed-halo3.log or halo3.log. " +
-                    "Remove private information before sharing the last few lines.");
-                panel.Children.Add(Row("Open log folder", () => OpenGameFolder(data), true));
-                panel.Children.Add(Row("OK", Dismiss));
-                ShowModal(panel);
-            }
-            else if (result.ExitCode != 0)
-                result.RequireSuccess(result.PlayFailure(selected, engine.Profiles[selected].Paths.Data));
-            if (result.ExitCode == 0) warning = engine.Recovery.Warning;
+            else if (result.ExitCode != 0) crashed = result;
+            else warning = engine.Recovery.Warning;
         }
         catch (ProfileAttentionException e) { blocked = e.Health; }
         finally
@@ -406,28 +429,24 @@ internal sealed partial class LauncherWindow : Window
         if (blocked != null) RecoveryPrompt(blocked, selected);
         else
         {
-            if (warning != null) BackupWarning(warning);
+            if (crashed != null) GameClosed(selected, crashed);
+            else if (warning != null) BackupWarning(warning);
             CheckProfileHealth();
         }
     }
 
     private void SetupRequired()
     {
+        var t = selected;
         var game = Installed!;
-        string? folder = engine.Store.ResolveDisc(selected);
-        bool useFolder = folder != null && (game.Managed || selected.Id == Game.Odst);
-        var panel = Panel("Setup required", useFolder
-            ? $"Prepare {selected.Name} again using the existing disc folder. Profiles and saves will stay in place.\n{folder}"
-            : $"Use your {selected.Media} to finish setup. Your saves and profiles will stay in place.");
-        if (!engine.Store.IsMac)
-            panel.Children.Add(Row("Find existing game files", GameFolders, !useFolder));
-        if (useFolder)
-            panel.Children.Add(Row("Prepare existing folder", () => StartSingle(new(selected, Operation.Prepare, folder))));
-        panel.Children.Add(Row(game.Managed ? "Choose game files" : "Open existing setup", () =>
-        {
-            if (game.Managed) BeginSetup(selected);
-            else StartSingle(new(selected, Operation.Repair));
-        }));
-        ShowModal(panel);
+        string? disc = engine.Reclaim(t);
+        if (disc == null && game.Managed) { DiscMissing(t); return; }
+        var panel = Panel(t.Name + " needs setup");
+        // ODST can prepare a disc folder for a copy installed elsewhere. Halo 3 does that in its own setup.
+        bool prepare = disc != null && (game.Managed || t.Id == Game.Odst);
+        panel.Children.Add(Row("Set up", () => StartSingle(new(t, prepare ? Operation.Prepare : Operation.Repair, prepare ? disc : null)), true));
+        if (game.Managed) panel.Children.Add(Row("Use other files", () => BeginSetup(t)));
+        else if (!engine.Store.IsMac) panel.Children.Add(Row("Game files", GameFolders));
+        ShowModal(panel, takesFiles: true);
     }
 }

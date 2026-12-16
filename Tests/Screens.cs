@@ -50,7 +50,8 @@ internal static partial class Tests
         finally { window.Close(); }
     }
 
-    private static void Screens(string path)
+    // Name a font to see the layout on a PC without Conduit.
+    private static void Screens(string path, string? font = null)
     {
         Directory.CreateDirectory(path);
         using var temp = new Temporary();
@@ -69,6 +70,7 @@ internal static partial class Tests
         // Seed the fixture before Avalonia installs the UI synchronization context.
         AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
             { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        if (font != null) Paper.Font = new(font);
         var window = new LauncherWindow(engine, automatic: false);
         window.Show();
 
@@ -101,7 +103,7 @@ internal static partial class Tests
         Frame("up-to-date");
         fixtures.BetaVersion = "v0.21.0-beta.31";
         Press("Settings");
-        Press("Update channel   ·   Stable");
+        Press("Channel   ·   Stable");
         Press("Beta");
         PumpUntil(() => Has("Game updates"));
         Press("OK");
@@ -118,7 +120,7 @@ internal static partial class Tests
         Frame("menu-help");
         Press("Close Menu");
         Press("Settings");
-        Press("Update channel   ·   Beta");
+        Press("Channel   ·   Beta");
         Press("Stable");
         PumpUntil(() => Has("Game updates"));
         Press("OK");
@@ -142,7 +144,7 @@ internal static partial class Tests
         Check(Has("Install DISC 1") && Has("DISC 2 Installed") && Has("Install Options"), "ODST sees already installed maps");
         Click(1155, 628);
         Frame("options");
-        Check(Has("Choose extracted folder"), "install options picker");
+        Check(Has("Choose ISO") && Has("Use existing files"), "install options picker");
         window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
         Dispatcher.UIThread.RunJobs();
@@ -212,7 +214,7 @@ internal static partial class Tests
         Fixtures.Image(campaign, DiscKind.Campaign);
         var files = new Queue<string>([baseImage, extra, odstFolder, campaign]);
         window = new LauncherWindow(pair, automatic: false,
-            picker: (_, _, _) => Task.FromResult<string?>(files.Dequeue()));
+            picker: (_, _) => Task.FromResult<string?>(files.Dequeue()));
         window.Show();
         Frame("first-run");
         Click(120, 285);
@@ -220,17 +222,22 @@ internal static partial class Tests
         Click(480, 312);
         PumpUntil(() => Has("HALO 3 Selected"));
         Click(762, 314);
-        Press("Choose Disc 2 ISO");
         PumpUntil(() => Has("DISC 2 Selected"));
         Click(1150, 627);
-        Press("Also install ODST from folder");
-        Press("Done");
-        Check(Has("HALO 3   +   ODST"), "both titles queued");
+        Press("Also install ODST");
+        PumpUntil(() => Has("HALO 3   +   ODST") && Has("Leave out ODST"));
+        Press("Close");
         Frame("both");
         Click(117, 620);
         PumpUntil(() => fresh.Current.Halo3.Install != null && Has("INSTALLING... 75%"));
         var complete = fresh.Current.Halo3;
         Click(1021, 644);
+        Check(Has("Stop installing ODST?") && pair.Busy, "Cancel asks before discarding the work");
+        Press("Keep going");
+        Check(Has("INSTALLING... 75%") && Has("ODST, 2 of 2   ·   Preparing") && pair.Busy, "a mistaken Cancel loses nothing");
+        Click(1021, 644);
+        Frame("confirm-cancel");
+        Press("Stop");
         PumpUntil(() => !pair.Busy && Has("ODST cancelled"));
         Check(fresh.Paths(h3).HasMaps && fresh.Current.Odst.Install == null &&
             fresh.Current.Halo3 == complete && File.Exists(complete.Install!.Entry), "cancel second title retains first and DLC");

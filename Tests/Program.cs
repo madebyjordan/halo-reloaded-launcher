@@ -48,8 +48,12 @@ internal static partial class Tests
             else if (args is ["--check-mac-images", var folder, var version])
                 MacImages(Path.GetFullPath(folder), version);
             else if (args is ["--screens", var path]) Screens(Path.GetFullPath(path));
+            else if (args is ["--screens", var output, var font]) Screens(Path.GetFullPath(output), font);
             else if (args is ["--check-upgrade-ui"]) CheckUpgradeUi();
             else if (args is ["--check-menu-ui"]) CheckMenuUi();
+            else if (args is ["--check-ux"]) CheckUx();
+            else if (args is ["--check-ux", var shots]) CheckUx(Path.GetFullPath(shots));
+            else if (args is ["--check-ux", var shotsFor, var face]) CheckUx(Path.GetFullPath(shotsFor), face);
             else if (args is ["--check-profile-ui"]) CheckRecoveryUi();
             else if (args is ["--check-sync"]) { CheckGamerscore(); CheckProfileSync(); }
             else if (args is ["--check-gamerscore"]) CheckGamerscore();

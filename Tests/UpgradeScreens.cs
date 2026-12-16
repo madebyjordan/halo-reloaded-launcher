@@ -129,8 +129,8 @@ internal static partial class Tests
         Press("Close Menu");
         Check(!pair.State.Odst.Install!.Managed, "declining leaves the existing link alone");
         Press("Settings");
-        Check(Has("Update channel   ·   Stable"), "linked game has update controls");
-        Press("Check for game updates");
+        Check(Has("Channel   ·   Stable"), "linked game has update controls");
+        Press("Check for updates");
         PumpUntil(() => Has("Game updates"));
         Check(Has("Update Halo 3") && !Has("Update ODST"), "settings checks only the selected title");
         Press("Update Halo 3");
@@ -139,8 +139,9 @@ internal static partial class Tests
         Check(pair.State.Halo3.Install!.Managed && !pair.State.Odst.Install!.Managed && jobs.Called.Count == 0,
             "update a linked game from Reloaded without executing a game");
         Press("Settings");
-        Press("Use original game installation");
-        Press("Use original installation");
+        Press("Use original copy");
+        Check(Has("Use original copy?"), "confirm before changing copies");
+        Press("Use original copy");
         Check(!pair.State.Halo3.Install!.Managed && Has("v1.2.3"), "UI can return to the original installation");
         // Hold a Stable response until after the user has changed to Beta.
         var delayed = jobs.DelayedLookup = new TaskCompletionSource<Release>();
@@ -174,7 +175,7 @@ internal static partial class Tests
         Check(jobs.Lookups is [(Game.Halo3, true, null)], "icon checks the selected Beta branch");
         Press("OK");
         Press("Settings");
-        Press("Update channel   ·   Beta");
+        Press("Channel   ·   Beta");
         Press("Stable");
         PumpUntil(() => Has("Game updates"));
         Check(Has("UPDATE V1.2.4") && !Has("SWITCH TO V1.2.2-BETA.11") && !pair.State.Halo3.Beta,

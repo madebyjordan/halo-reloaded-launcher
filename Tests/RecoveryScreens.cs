@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -34,7 +35,7 @@ internal static partial class Tests
         File.Delete(identity);
         AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
             { UseHeadlessDrawing = false }).SetupWithoutStarting();
-        var window = new LauncherWindow(engine, picker: (_, _, _) => Task.FromResult<string?>(source),
+        var window = new LauncherWindow(engine, picker: (_, _) => Task.FromResult<string?>(source),
             profilePicker: _ => Task.FromResult<string?>(archive));
         void Refresh()
         {
@@ -76,6 +77,10 @@ internal static partial class Tests
         Check(File.Exists(identity) && Has("Undo") && Has("PLAY") && !Has("Close") && !engine.Busy,
             "one account click repairs and returns to the library");
         Press("Undo");
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Refresh();
+        Check(Has("Undo last recovery?") && File.Exists(identity) && !engine.Busy, "Enter alone never changes a profile");
         Press("Undo recovery");
         WaitFor("Recovery undone");
         Check(!File.Exists(identity), "undo restores the exact pre-repair state");
@@ -193,7 +198,7 @@ internal static partial class Tests
         }
         var first = new GameLibrary(library, fixtures, fixtures);
         first.SelectProfile(PlayerProfiles.Default);
-        window = new LauncherWindow(first, automatic: false, picker: (_, _, _) =>
+        window = new LauncherWindow(first, automatic: false, picker: (_, _) =>
             throw new InvalidOperationException("Automatic recovery should never need the file picker"));
         window.Show();
         Refresh();

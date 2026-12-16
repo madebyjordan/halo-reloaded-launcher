@@ -1,5 +1,8 @@
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -16,13 +19,21 @@ internal sealed partial class LauncherWindow
         public string Root { get; set; } = root;
         public Dictionary<Game, string> Sources { get; } = new();
         public string? Maps { get; set; }
+        public Dictionary<string, long> Sizes { get; } = new();
+        public (string Text, bool Enough)? Space { get; set; }
         public bool Desktop { get; set; } = DesktopIntegration.Available;
         public bool Both => Sources.ContainsKey(Main.Other.Id);
     }
 
     private Draft? draft;
     private Border? progressFill;
-    private TextBlock? progressText;
+    private TextBlock? progressText, progressStep;
+    private DispatcherTimer? installClock;
+    private DateTime installStarted, stepStarted;
+    private Operation installing;
+    private string installQueue = "";
+    private Control? cancelPrompt;
+    private bool exitAfterCancel;
     private Action<double>? paintUpdate;
     private bool HasMaps
     {
@@ -44,6 +55,7 @@ internal sealed partial class LauncherWindow
         if (engine.Store.IsMac && !title.ValidDisc(folder)) folder = MacGame.Disc(engine.Store.Paths(title).Data);
         if (folder != null && title.ValidDisc(folder)) draft.Sources[title.Id] = folder;
         Draw();
+        if (draft.Sources.Count > 0) MeasureSpace(draft);
     }
 
     private void CancelSetup()
@@ -63,21 +75,33 @@ internal sealed partial class LauncherWindow
         bool maps = HasMaps;
         string firstLabel = chosen ? (h3 ? "HALO 3 Selected" : "DISC 1 Selected") : (h3 ? "Install HALO 3" : "Install DISC 1");
         string secondLabel = plan.Maps != null ? "DISC 2 Selected" : maps ? "DISC 2 Installed" : "Install DISC 2";
-        var first = canvas.At(Disc(firstLabel, chosen, h3, () => Run(() => ChooseBase(selected, false))), 388, 219);
+        var first = canvas.At(Disc(firstLabel, chosen, h3, () => Run(() => ChooseBase(selected), WrongDisc)), 388, 219);
         var second = canvas.At(Disc(secondLabel, maps || plan.Maps != null, h3, ChooseMaps), 660, 219);
-        ToolTip.SetTip(first, source ?? selected.Media + " ISO. Use Install Options for an extracted folder.");
-        ToolTip.SetTip(second, plan.Maps ?? "Optional ODST Disc 2 adds multiplayer maps to Halo 3.");
+        if (source != null) ToolTip.SetTip(first, source);
+        if (plan.Maps != null) ToolTip.SetTip(second, plan.Maps);
         canvas.At(Primary("INSTALL", () => Run(InstallSelected), true), 30, 582);
+        if (!chosen) canvas.Within(TextButton("Use existing files", () => UseExisting(selected), Gray), 790, 613, 961);
         canvas.At(TextButton("Cancel", CancelSetup, Gray), 985, 613);
-        canvas.At(TextButton("Install Options", InstallOptions, Gray), 1092, 613);
+        canvas.Within(TextButton("Install Options", InstallOptions, Gray), 1092, 613);
+        void Chosen(string? path, int x)
+        {
+            if (path == null) return;
+            var name = canvas.At(Label(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), 17, Gray, width: 232,
+                align: TextAlignment.Center), x, 507);
+            ToolTip.SetTip(name, path);
+        }
+        Chosen(source, 388);
+        Chosen(plan.Maps, 660);
+        if (plan.Space is { Enough: false } space)
+            canvas.At(Label(space.Text, 20, AttentionColor, width: 650, align: TextAlignment.Center), 315, 561);
         if (engine.Store.IsMac && Installed == null)
             canvas.At(TextButton("Channel   ·   " + State[selected].Branch,
-                SelectChannel, Accent, 21), 31, 526);
+                () => SelectChannel(), Accent, 21), 31, 526);
         if (plan.Both)
-            canvas.At(Label("HALO 3   +   ODST", 23, Ice, FontWeight.Bold, 2, 600, TextAlignment.Center), 340, 524);
+            canvas.At(Label("HALO 3   +   ODST", 23, Ice, FontWeight.Bold, 2, 600, TextAlignment.Center), 340, 532);
         else if (!maps && plan.Maps == null)
             canvas.At(Label("Disc 2 adds optional Halo 3 multiplayer maps", 20, Gray, width: 650,
-                align: TextAlignment.Center), 315, 523);
+                align: TextAlignment.Center), 315, chosen ? 532 : 523);
     }
 
     private void DrawProgress()
@@ -86,139 +110,187 @@ internal sealed partial class LauncherWindow
         progressText = canvas.At(Label("", 24, Ice, FontWeight.Bold, 2.4, 598, TextAlignment.Center), 341, 327);
         canvas.At(new Border { Width = 610, Height = 24, BorderBrush = Ink(Ice), BorderThickness = new Thickness(3) }, 335, 375);
         progressFill = canvas.At(new Border { Height = 12, Background = Ink(Ice) }, 341, 381);
+        canvas.At(Shimmer(598, 12), 341, 381);
+        progressStep = canvas.At(Label("", 21, Accent, width: 700, align: TextAlignment.Center), 290, 416);
         PaintProgress(status);
-        canvas.At(Primary("INSTALLING", () => { }, true, false), 30, 582);
-        canvas.At(TextButton("Cancel", () => operation?.Cancel(), Gray), 997, 628);
-        canvas.At(TextButton("Install Options", () => { }, "#33AEAEAE", enabled: false), 1092, 628);
+        // Glide from here on. The first width is where the work already is.
+        progressFill.Transitions = [new DoubleTransition { Property = WidthProperty, Duration = TimeSpan.FromSeconds(.6) }];
+        canvas.At(Primary(InstallLabel, () => { }, true, false), 30, 582);
+        canvas.At(TextButton("Cancel", () => ConfirmCancel(), Gray), 997, 628);
+        canvas.Within(TextButton("Install Options", () => { }, "#33AEAEAE", enabled: false), 1092, 628);
+    }
+
+    private string InstallLabel => installing switch
+    {
+        Operation.Update => "UPDATING", Operation.Repair => "REPAIRING", Operation.Prepare => "PREPARING",
+        Operation.Maps => "ADDING MAPS", _ => "INSTALLING"
+    };
+
+    // A step that takes minutes shows how long it has been going. Short ones do not need a clock.
+    internal static string Step(string queue, string detail, TimeSpan time) =>
+        queue + detail + (time.TotalMinutes < 1 ? "" : $"   ·   {(int)time.TotalMinutes} min");
+
+    private void PaintClock()
+    {
+        if (progressStep != null && work != null)
+            progressStep.Text = Step(installQueue, work.Detail, DateTime.UtcNow - stepStarted);
+    }
+
+    private void ConfirmCancel(bool exit = false)
+    {
+        if (operation is not { IsCancellationRequested: false } running) return;
+        if (modal != null && modal == cancelPrompt && !exit) return;
+        string doing = installing switch
+        {
+            Operation.Update => "updating " + selected.Name, Operation.Repair => "repairing " + selected.Name,
+            Operation.Prepare => "preparing " + selected.Name, Operation.Maps => "adding maps", _ => "installing " + selected.Name
+        };
+        var panel = Panel($"Stop {doing}?", "Progress will be lost.", closable: false);
+        panel.Children.Add(OnEnter(Row("Keep going", Dismiss, true)));
+        panel.Children.Add(Row(exit ? "Stop and exit" : "Stop", () =>
+        {
+            exitAfterCancel = exit;
+            Dismiss();
+            running.Cancel();
+            if (work != null) PaintProgress(work);
+        }));
+        ShowModal(panel);
+        cancelPrompt = modal;
     }
 
     private void PaintProgress(Work value)
     {
+        if (work?.Detail != value.Detail) stepStarted = DateTime.UtcNow;
         work = value;
+        int percent = (int)(value.Fraction * 100);
+        // Readable from the taskbar while the player does something else.
+        Title = $"{percent}%   ·   {selected.Name}   ·   Halo Reloaded";
         if (updating != null) { paintUpdate?.Invoke(value.Fraction); return; }
         if (progressFill == null || progressText == null) return;
         progressText.Text = operation?.IsCancellationRequested == true ? "CANCELLING..." :
-            $"INSTALLING... {(int)(value.Fraction * 100)}%";
+            $"{InstallLabel}... {percent}%";
         progressFill.Width = 598 * value.Fraction;
-        ToolTip.SetTip(progressText, value.Detail);
+        PaintClock();
     }
 
-    private Task<string?> Pick(string title, bool folder, bool launcher = false) => pickFile(title, folder, launcher);
+    private Task<string?> Pick(string title, bool folder) => pickFile(title, folder);
 
-    private async Task<string?> NativePick(string title, bool folder, bool launcher)
+    private async Task<string?> NativePick(string title, bool folder)
     {
         if (folder)
         {
             var dirs = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
             return dirs.FirstOrDefault()?.TryGetLocalPath();
         }
-        var type = launcher ? new FilePickerFileType("Game launcher")
-            { Patterns = engine.Store.IsMac ? ["*.app"] : OperatingSystem.IsWindows() ? ["*.exe"] : ["*.AppImage", "AppRun"],
-              AppleUniformTypeIdentifiers = engine.Store.IsMac ? ["com.apple.application-bundle"] : null }
-            : new FilePickerFileType("Xbox 360 disc image") { Patterns = ["*.iso", "*.ISO"] };
+        var type = new FilePickerFileType("Xbox 360 disc image") { Patterns = ["*.iso", "*.ISO"] };
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             { Title = title, FileTypeFilter = [type], AllowMultiple = false });
         return files.FirstOrDefault()?.TryGetLocalPath();
     }
 
-    private async Task ChooseBase(Title t, bool folder, bool reopen = false)
+    private async Task ChooseBase(Title t, bool reopen = false)
     {
         if (draft is not { } plan) return;
-        string? path = await Pick(t.Media + (folder ? " folder" : " ISO"), folder);
+        string? path = await Pick(t.Media + " ISO", false);
         if (path == null) return;
-        var source = folder ? GamePaths.FindDisc(t, path) ?? t.RequireDisc(path) : path;
-        if (!folder) await Task.Run(() => DiscMedia.Require(source, t));
-        if (draft != plan || operation != null || closing) return;
-        if (!folder && (source == plan.Maps || plan.Sources.GetValueOrDefault(t.Other.Id) == source))
-            throw new InvalidDataException($"Choose a separate image for the {t.Media}.");
-        plan.Sources[t.Id] = source;
-        Dismiss();
-        Draw();
+        var disc = await Task.Run(() =>
+        {
+            var found = DiscMedia.Inspect(path);
+            // Disc 2 chosen on the first card goes in its own slot. Another game's disc needs an explanation.
+            if (found.Kind != DiscKind.Mythic && GameOf(found.Kind) != t) DiscMedia.Require(path, t);
+            return found;
+        });
+        if (draft != plan || Occupied) return;
+        Place([disc]);
         if (reopen) InstallOptions();
     }
+
+    private void PickMaps() => Run(async () =>
+    {
+        var plan = draft;
+        string? path = await Pick("ODST Disc 2 (Multiplayer / Mythic) ISO", false);
+        if (path != null && plan != null && draft == plan) await UseFiles([path]);
+    }, WrongDisc);
+
+    // Warn about a full drive before the installation starts. Setup checks again for real.
+    private void MeasureSpace(Draft plan) => Run(async () =>
+    {
+        bool download = plan.Sources.Keys.Any(id => State[Games.For(id)].Install == null);
+        long disc = plan.Sources.Values.Sum(path => plan.Sizes.GetValueOrDefault(path)) + (download ? 160L << 20 : 0);
+        long data = (plan.Maps == null ? 0 : plan.Sizes.GetValueOrDefault(plan.Maps)) + (256L << 20);
+        string saves = engine.Store.Paths(plan.Main, State[plan.Main].Install).Data;
+        plan.Space = await Task.Run(() => GameLibrary.DescribeSpace(plan.Root, disc, saves, data));
+        if (draft == plan && page == Page.Library && operation == null && !closing) Draw();
+    });
 
     private void ChooseMaps()
     {
         var plan = draft!;
         bool missingBase = selected == Games.Odst && State.Halo3.Install == null && !plan.Sources.ContainsKey(Game.Halo3);
-        var panel = Panel("ODST Disc 2", engine.Store.IsMac
-            ? "Disc 2 adds multiplayer maps to Halo 3. ODST Campaign and Firefight are unavailable on Mac."
-            : "Disc 2 adds multiplayer maps to Halo 3. ODST Campaign and Firefight only require Disc 1.");
-        if (State.Halo3.Install is { Managed: false })
-            panel.Children.Add(Row("Manage maps in the linked Halo 3 setup", () => StartSingle(new(Games.Halo3, Operation.Repair))));
-        else if (missingBase)
+        bool external = State.Halo3.Install is { Managed: false };
+        if (!external && !missingBase && !HasMaps && plan.Maps == null)
         {
-            panel.Children.Add(Info("Include your Halo 3 game disc in this installation to add the maps."));
-            panel.Children.Add(Row("Choose Halo 3 ISO", () => Run(() => ChooseBase(Games.Halo3, false))));
-            panel.Children.Add(Row("Choose extracted Halo 3 folder", () => Run(() => ChooseBase(Games.Halo3, true))));
+            PickMaps();
+            return;
         }
+        var panel = Panel("ODST Disc 2", missingBase ? "It adds maps to Halo 3. Add your Halo 3 disc too." : null);
+        if (external)
+            panel.Children.Add(Row("Open Halo 3’s own setup", () => StartSingle(new(Games.Halo3, Operation.Repair))));
+        else if (missingBase)
+            panel.Children.Add(Row("Choose Halo 3 ISO", () => Run(() => ChooseBase(Games.Halo3), WrongDisc), true));
         else
         {
-            void Choose(bool folder) => Run(async () =>
+            panel.Children.Add(Row(plan.Maps != null ? "Choose another ISO" : "Replace maps", PickMaps));
+            if (plan.Maps != null) panel.Children.Add(Row("Clear selection", () =>
             {
-                var source = await Pick("ODST Disc 2 (Multiplayer / Mythic)", folder);
-                if (source == null) return;
-                await Task.Run(() => DiscMedia.Require(source, Games.Halo3, true));
-                if (draft != plan || operation != null || closing) return;
-                if (plan.Sources.Values.Contains(source))
-                    throw new InvalidDataException("Choose the separate ODST multiplayer disc.");
-                plan.Maps = source;
+                plan.Maps = null;
                 Dismiss();
                 Draw();
-            });
-            panel.Children.Add(Row(HasMaps ? "Choose replacement Disc 2 ISO" : "Choose Disc 2 ISO", () => Choose(false)));
-            panel.Children.Add(Row("Choose extracted Disc 2 folder", () => Choose(true)));
-            if (plan.Maps != null) panel.Children.Add(Row("Clear selection", () => { plan.Maps = null; Dismiss(); Draw(); }));
+                MeasureSpace(plan);
+            }));
         }
-        ShowModal(panel);
+        ShowModal(panel, takesFiles: true);
     }
 
     private void InstallOptions()
     {
         var plan = draft!;
         var t = plan.Main;
-        var panel = Panel("Install Options", t.Media);
-        if (plan.Sources.TryGetValue(t.Id, out var source)) panel.Children.Add(Info(source));
-        panel.Children.Add(Row("Choose ISO", () => Run(() => ChooseBase(t, false))));
-        panel.Children.Add(Row("Choose extracted folder", () => Run(() => ChooseBase(t, true))));
-        if (State[t].Install == null) panel.Children.Add(Row("Link an existing installation", () => Run(() => BrowseInstall(t))));
-        if (State[t].Install == null)
-            panel.Children.Add(Row("Update channel   ·   " + State[t].Branch, SelectChannel));
+        var panel = Panel("Install Options");
+        panel.Children.Add(Pair("Choose ISO", () => Run(() => ChooseBase(t), WrongDisc), "Use existing files", () => UseExisting(t)));
         if (engine.Store.Platform.Supports(t.Other) && State[t.Other].Install == null)
-        {
-            if (!plan.Both)
-            {
-                panel.Children.Add(Row("Also install " + t.Other.Name + " from ISO", () => Run(() => ChooseBase(t.Other, false, true))));
-                panel.Children.Add(Row("Also install " + t.Other.Name + " from folder", () => Run(() => ChooseBase(t.Other, true, true))));
-            }
-            else
-            {
-                panel.Children.Add(Info(t.Other.Name + "   " + plan.Sources[t.Other.Id]));
-                panel.Children.Add(Row("Leave " + t.Other.Name + " out", () =>
+            panel.Children.Add(!plan.Both
+                ? Row("Also install " + t.Other.Name, () => Run(() => ChooseBase(t.Other, true), WrongDisc))
+                : Row("Leave out " + t.Other.Name, () =>
                 {
                     plan.Sources.Remove(t.Other.Id);
                     if (t.Other == Games.Halo3) plan.Maps = null;
                     Draw();
+                    MeasureSpace(plan);
                     InstallOptions();
                 }));
-            }
-        }
-        panel.Children.Add(Info("Library   " + plan.Root));
-        panel.Children.Add(Row("Change library folder", () => Run(async () =>
+        // The Mac setup screen already shows the channel.
+        if (State[t].Install == null && !engine.Store.IsMac)
+            panel.Children.Add(Row("Channel   ·   " + State[t].Branch, () => SelectChannel(InstallOptions)));
+        var library = Row("Library   ·   " + plan.Root, () => Run(async () =>
         {
             var path = await Pick("Choose a library for new game files", true);
-            if (path == null) return;
+            if (path == null || draft != plan) return;
             plan.Root = path;
+            MeasureSpace(plan);
             InstallOptions();
-        })));
+        }));
+        RowText(library).TextTrimming = TextTrimming.PathSegmentEllipsis;
+        ToolTip.SetTip(library, plan.Root);
+        AutomationProperties.SetName(library, "Change library folder");
+        panel.Children.Add(library);
         if (DesktopIntegration.Available && !DesktopIntegration.Installed)
             panel.Children.Add(Row((plan.Desktop ? "✓  " : "") + "Install Halo Reloaded for this user", () =>
             {
                 plan.Desktop = !plan.Desktop;
                 InstallOptions();
             }));
-        panel.Children.Add(Row("Done", () => { Dismiss(); Draw(); }, true));
-        ShowModal(panel);
+        ShowModal(panel, takesFiles: true);
     }
 
     private async Task InstallSelected()
@@ -227,12 +299,12 @@ internal sealed partial class LauncherWindow
         var plan = draft;
         if (State.Offline && (State[plan.Main].Install == null || plan.Both))
         {
-            Message("Working offline", "Choose Go online in the menu to download a new game, or link an existing installation in Install Options.");
+            Message("Working offline", "Choose Go online in Menu > Help to download the game.");
             return;
         }
         if (!plan.Sources.ContainsKey(plan.Main.Id))
         {
-            await ChooseBase(plan.Main, false);
+            await ChooseBase(plan.Main);
             if (draft != plan || operation != null || !plan.Sources.ContainsKey(plan.Main.Id)) return;
         }
         if (plan.Root != State.Root) engine.Store.Save(State with { Root = plan.Root });
@@ -288,7 +360,10 @@ internal sealed partial class LauncherWindow
         using var cancel = new CancellationTokenSource();
         operation = cancel;
         int completed = 0;
-        string? error = null;
+        string? error = null, failedLogs = null;
+        installStarted = DateTime.UtcNow;
+        installClock = new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (_, _) => PaintClock());
+        installClock.Start();
         Release? preview = null;
         bool cancelled = false;
         Title first = jobs[0].Title;
@@ -300,13 +375,18 @@ internal sealed partial class LauncherWindow
                 int position = completed;
                 selected = job.Title;
                 updating = job.Mode == Operation.Update ? job.Target : null;
+                installing = job.Mode;
+                installQueue = jobs.Count > 1 ? $"{job.Title.Name}, {position + 1} of {jobs.Count}   ·   " : "";
                 work = new(0, "Starting");
+                stepStarted = DateTime.UtcNow;
                 Draw();
-                int lastPercent = -1;
+                var shown = (Step: -1, Detail: "");
                 await engine.Run(job, status =>
                 {
-                    int percent = (int)(status.Fraction * 100);
-                    if (Interlocked.Exchange(ref lastPercent, percent) == percent) return;
+                    // Finer than the percentage, so the bar moves through a long step.
+                    var next = ((int)(status.Fraction * 1000), status.Detail);
+                    if (shown == next) return;
+                    shown = next;
                     Dispatcher.UIThread.Post(() =>
                     {
                         if (operation == cancel && position == completed) PaintProgress(status);
@@ -318,15 +398,26 @@ internal sealed partial class LauncherWindow
         }
         catch (MacBetaAvailable available) { preview = available.Release; }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { cancelled = true; }
-        catch (Exception ex) { error = Explain(ex); }
+        catch (Exception ex)
+        {
+            error = Explain(ex);
+            string data = engine.Profiles[jobs[completed].Title].Paths.Data;
+            string log = Path.Combine(data, "last-failed-setup.log");
+            if (File.Exists(log) && File.GetLastWriteTimeUtc(log) >= installStarted) failedLogs = data;
+        }
         finally
         {
             operation = null;
             work = null;
             updating = null;
             progressFill = null;
-            progressText = null;
+            progressText = progressStep = null;
             paintUpdate = null;
+            installClock.Stop();
+            installClock = null;
+            Title = "Halo Reloaded";
+            if (cancelPrompt != null && modal == cancelPrompt) Dismiss();
+            cancelPrompt = null;
             if (completed > 0 || cancelled)
             {
                 draft = null;
@@ -336,6 +427,12 @@ internal sealed partial class LauncherWindow
             else if (draft != null) selected = draft.Main;
             Draw();
             if (automatic && completed > 0) { ReadPlayers(); CheckProfileHealth(); }
+        }
+        if (exitAfterCancel)
+        {
+            exitAfterCancel = false;
+            Close();
+            return;
         }
         if (preview != null)
         {
@@ -354,7 +451,16 @@ internal sealed partial class LauncherWindow
         {
             var next = jobs[Math.Min(completed, jobs.Count - 1)].Title;
             string status = completed > 0 ? first.Name + " is installed and ready.\n\n" : "";
-            Message(next.Name + (cancelled ? " cancelled" : " setup"), status + (error ?? "You can install the other game later."));
+            string title = next.Name + (cancelled ? " cancelled" : State[next].Install == null ? " wasn’t installed" : " wasn’t changed");
+            // Only a failure inside the game's own setup leaves a log worth reporting.
+            if (failedLogs != null)
+            {
+                var panel = Panel(title, status + error, closable: false);
+                AddSupport(panel, title + "\n" + error, failedLogs, null);
+                panel.Children.Add(OnEnter(Row("OK", Dismiss, true)));
+                ShowModal(panel);
+            }
+            else Message(title, (status + error).Trim());
         }
     }
 
@@ -371,15 +477,32 @@ internal sealed partial class LauncherWindow
         bool switching = release.SwitchesBranch(slot);
         bool older = current is { } installed && HaloReloaded.Tag.Parse(release.Version) is { } target &&
             target.CompareTo(installed) < 0;
-        string detail = game.Managed ? "Your saves and settings stay in place." :
-            "Halo Reloaded will install the updated game in your library and use your existing profile, saves and settings. " +
-            "Your original installation stays available.";
-        var panel = Panel(switching ? $"Switch {title.Name} to {slot.Branch}?" : "Update " + title.Name,
-            $"{game.Version}   →   {release.Version}     ·     {release.Size / 1048576d:0.0} MB\n" +
-            (older ? "This will install an older version. " : current == null ? "The installed version is unknown. " : "") + detail);
+        var facts = new List<string> { $"{VersionName(game)}   →   {release.Version}   ·   {release.Size / 1048576d:0.0} MB" };
+        if (older) facts.Add("This is an older version.");
+        if (!game.Managed) facts.Add("Your original copy stays as it is.");
+        var panel = Panel(switching ? $"Switch {title.Name} to {slot.Branch}?" : "Update " + title.Name + "?",
+            string.Join("\n", facts), closable: false);
         panel.Children.Add(Row(switching ? "Switch version" : "Update", () =>
             StartSingle(new(title, Operation.Update, Target: release)), true));
         panel.Children.Add(Row("Later", Dismiss));
+        string notes = ReleaseNotes.Summary(release.Notes);
+        if (notes.Length > 0)
+        {
+            var more = TextButton("What’s new", () => { }, Gray, 19);
+            more.HorizontalAlignment = HorizontalAlignment.Left;
+            more.Margin = new Thickness(0, 5, 0, 0);
+            more.Click += (_, _) =>
+            {
+                int at = panel.Children.IndexOf(more);
+                panel.Children.RemoveAt(at);
+                panel.Children.Insert(at, Info(notes));
+                var page = TextButton("Full release notes", () => OpenPage(new Uri(release.Page), "Release notes"), Gray, 19);
+                page.HorizontalAlignment = HorizontalAlignment.Left;
+                panel.Children.Insert(at + 1, page);
+                page.Focus();
+            };
+            panel.Children.Add(more);
+        }
         ShowModal(panel);
     }
 }

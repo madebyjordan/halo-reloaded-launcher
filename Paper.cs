@@ -1,13 +1,16 @@
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Styling;
 using SkiaSharp;
 using ShapePath = Avalonia.Controls.Shapes.Path;
 
@@ -22,7 +25,7 @@ internal static class Paper
     public const string White = "#FFFFFF";
     public const string Blue = "#B3A8C1E1";
     public const string Gold = "#B3D2C179";
-    public static readonly FontFamily Font = new("Conduit Std,ConduitITCStd,Bahnschrift,DejaVu Sans Condensed,Liberation Sans,Arial");
+    public static FontFamily Font { get; internal set; } = new("Conduit Std,ConduitITCStd,Bahnschrift,DejaVu Sans Condensed,Liberation Sans,Arial");
     private static readonly Dictionary<string, Bitmap> Art = new();
     private static readonly Dictionary<string, IBrush> Brushes = new();
     private static readonly Cursor Hand = new(StandardCursorType.Hand);
@@ -106,6 +109,18 @@ internal static class Paper
         return view;
     }
 
+    // Players without Conduit get a wider font. Keep the board position unless the text would pass the edge.
+    public static T Within<T>(this Canvas parent, T view, double x, double y, double right = 1248) where T : Control =>
+        parent.At(view, Math.Min(x, right - Breadth(view)), y);
+
+    // A button has no size until it joins the window. Measure what is inside it.
+    public static double Breadth(Control view)
+    {
+        if (view is Button { Content: Control content }) view = content;
+        view.Measure(Size.Infinity);
+        return Math.Ceiling(view.DesiredSize.Width);
+    }
+
     public static Button Hit(string accessibleName, Control child, Action action, bool enabled = true)
     {
         var button = new Button
@@ -114,6 +129,18 @@ internal static class Paper
             BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch, Cursor = enabled ? Hand : Cursor.Default,
             IsEnabled = enabled, Focusable = enabled,
+            // Shown for keyboard use only. Text gets a little room, larger shapes are outlined at their edge.
+            FocusAdorner = new FuncTemplate<Control>(() =>
+            {
+                var outline = new Border
+                {
+                    BorderBrush = Ink("#99D8F3FF"), BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(3),
+                    Margin = child is TextBlock ? new Thickness(-7, -2) : default
+                };
+                // Clipping to the button would hide an outline that sits around it.
+                AdornerLayer.SetIsClipEnabled(outline, false);
+                return outline;
+            }),
             Template = new FuncControlTemplate<Button>((b, _) =>
                 new ContentPresenter { Content = b.Content, Background = Avalonia.Media.Brushes.Transparent })
         };
@@ -136,6 +163,45 @@ internal static class Paper
     public static Button TextButton(string text, Action action, string color = Ice, double size = 24, bool enabled = true) =>
         Hit(text, Label(text, size, color), action, enabled);
 
+    // A soft light that crosses the bar while work goes on, even when the bar itself waits.
+    // The style stops with the view, so nothing keeps running after the screen changes.
+    public static Control Shimmer(double width, double height)
+    {
+        const double band = 130;
+        var light = new Border
+        {
+            Width = band, Height = height, Background = new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, .5, RelativeUnit.Relative), EndPoint = new RelativePoint(1, .5, RelativeUnit.Relative),
+                GradientStops = [new(Color.Parse("#004AA6E2"), 0), new(Color.Parse("#704AA6E2"), .5), new(Color.Parse("#004AA6E2"), 1)]
+            }
+        };
+        light.Styles.Add(new Style(x => x.OfType<Border>())
+        {
+            Animations =
+            {
+                new Animation
+                {
+                    Duration = TimeSpan.FromSeconds(2.2), IterationCount = IterationCount.Infinite,
+                    Children =
+                    {
+                        new KeyFrame { Cue = new Cue(0), Setters = { new Setter(Canvas.LeftProperty, -band) } },
+                        new KeyFrame { Cue = new Cue(1), Setters = { new Setter(Canvas.LeftProperty, width) } }
+                    }
+                }
+            }
+        });
+        var view = new Canvas { Width = width, Height = height, ClipToBounds = true, IsHitTestVisible = false };
+        view.Children.Add(light);
+        return view;
+    }
+
+    // Drawn, because not every computer has a font with a tick.
+    public static Control Tick(string color) => new ShapePath
+    {
+        Data = StreamGeometry.Parse("M1,7 L6,12 L15,1"), Stroke = Ink(color), StrokeThickness = 2.4, IsHitTestVisible = false
+    };
+
     private static ShapePath Polygon(string path, string fill, string? stroke = null, double thickness = 0) =>
         new() { Data = StreamGeometry.Parse(path), Fill = Ink(fill), Stroke = stroke == null ? null : Ink(stroke), StrokeThickness = thickness };
 
@@ -146,7 +212,16 @@ internal static class Paper
             "M2.5,2.5 H311.5 V94 L279,126.5 H2.5 Z", "#00000000", Ice, small ? 4 : 4.6), 0, 0);
         double size = small ? 34 : 44;
         if (text.Length > 10) size = small ? 26 : 32;
-        view.At(Label(text, size, Ice, FontWeight.Bold, size * .1, view.Width, TextAlignment.Center), 0, small ? 25 : 37);
+        var label = Label(text, size, Ice, FontWeight.Bold, size * .1);
+        // A wider font than the board's must not touch the outline.
+        double room = view.Width - 34, breadth = Breadth(label);
+        if (breadth > room)
+        {
+            label.FontSize = size * room / breadth;
+            label.LetterSpacing = label.FontSize * .1;
+        }
+        (label.Width, label.TextAlignment) = (view.Width, TextAlignment.Center);
+        view.At(label, 0, (small ? 25 : 37) + (size - label.FontSize) * .6);
         return Hit(text, view, action, enabled);
     }
 
