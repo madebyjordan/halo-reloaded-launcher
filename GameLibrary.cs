@@ -370,6 +370,7 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
             if (game.NeedsSetup || (game.Managed && !t.ValidDisc(game.Disc)))
                 return new(78, "Select the original disc folder or prepare the game again.");
             RefreshProfiles();
+            if (game.Managed && !Store.IsMac) PreparedDisc.Follow(Profiles[t].Paths.Data, game.Disc!);
             await Task.Run(() => Recovery.BeforePlay(Profiles, t));
             var command = Store.IsMac ? MacGame.Launch(game, Profiles[t]) : Command.Play(t, game, Profiles[t]);
             var stopwatch = Stopwatch.StartNew();

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -51,6 +52,7 @@ internal static partial class Tests
             foreach (string direct in new[] { copy, entry })
                 Check(FileSearch.Look(store, [direct]) is { Games: [var same], Discs: [] } && same.Path == entry, "a game's folder or program is enough");
         }
+        CheckMovedDisc().GetAwaiter().GetResult();
         string home = OperatingSystem.IsWindows() ? @"C:\Users\Sam" : "/home/sam";
         Check(LauncherWindow.Redact($"Log: {home}/a.log", home) == "Log: ~/a.log" && LauncherWindow.Redact("/ok", "/") == "/ok",
             "copied details leave out the account folder");
@@ -60,6 +62,69 @@ internal static partial class Tests
         var report = LauncherWindow.ReportPage(Title.Odst, "v0.3.3", "Exit code 6 & more");
         Check(report.AbsoluteUri == "https://github.com/madebyjordan/odst-reloaded/issues/new?template=bug_report.yml&version=v0.3.3&logs=Exit%20code%206%20%26%20more",
             "the report form is filled in");
+    }
+
+    // A disc folder that moved does not need another setup. A different disc does.
+    private static async Task CheckMovedDisc()
+    {
+        using var temp = new Temporary();
+        void Program(string folder, uint time, uint checksum)
+        {
+            var bytes = new byte[0x200];
+            "XEX2"u8.CopyTo(bytes);
+            foreach (var (at, value) in new[] { (0x14, 2u), (0x18, 0x10001u), (0x1C, 0x40u), (0x20, 0x18002u), (0x24, 0x100u), (0x100, checksum), (0x104, time) })
+                BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(at), value);
+            File.WriteAllBytes(Path.Combine(folder, "default.xex"), bytes);
+        }
+        void Prepared(string folder, uint time, uint checksum)
+        {
+            var bytes = new byte[0x200];
+            "MZ"u8.CopyTo(bytes);
+            foreach (var (at, value) in new[] { (0x3C, 0x80u), (0x80, 0x4550u), (0x88, time), (0xD8, checksum) })
+                BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at), value);
+            File.WriteAllBytes(Path.Combine(folder, "default.pe"), bytes);
+        }
+        string data = temp.Folder("data"), prefs = Path.Combine(data, "launcher.ini"), gone = Path.Combine(temp.Root, "gone");
+        string disc = Fixtures.Disc(temp.Folder("Música", "My disc"), Title.Halo3), other = Fixtures.Disc(temp.Folder("other"), Title.Halo3);
+        Program(disc, 1187677365, 8537569);
+        Program(other, 1187677365, 1);
+        Prepared(data, 1187677365, 8537569);
+        string Saved(string path) => $"profile=Player 1\r\ndisc_path={path}\r\nchannel=beta\r\n";
+        File.WriteAllText(prefs, Saved(gone));
+        PreparedDisc.Follow(data, other);
+        Check(File.ReadAllText(prefs) == Saved(gone), "a different disc still asks for setup");
+        PreparedDisc.Follow(data, disc + Path.DirectorySeparatorChar);
+        Check(File.ReadAllText(prefs) == Saved(disc), "the game is told where its disc went, and nothing else changes");
+        File.WriteAllText(prefs, "disc_path=" + gone);
+        PreparedDisc.Follow(data, disc);
+        Check(File.ReadAllText(prefs) == "disc_path=" + disc, "a single line without an ending is replaced");
+        File.WriteAllText(prefs, "profile=Player 1\n");
+        PreparedDisc.Follow(data, disc);
+        Check(File.ReadAllText(prefs) == "profile=Player 1\ndisc_path=" + disc + "\n", "a disc that left the data folder is recorded");
+        foreach (byte[] damaged in new[] { [], "XEX2"u8.ToArray(), [.. "XEX2"u8, .. Enumerable.Repeat((byte)255, 60)] })
+        {
+            File.WriteAllBytes(Path.Combine(other, "default.xex"), damaged);
+            PreparedDisc.Follow(data, other);
+        }
+        File.Delete(Path.Combine(data, "default.pe"));
+        PreparedDisc.Follow(data, other);
+        PreparedDisc.Follow(temp.Folder("empty"), disc);
+        Check(File.ReadAllText(prefs).EndsWith(disc + "\n") && !File.Exists(Path.Combine(temp.Root, "empty", "launcher.ini")),
+            "nothing is recorded without proof");
+
+        // The same through PLAY.
+        var store = new LibraryStore(temp.Folder("library"));
+        var jobs = new Fixtures();
+        var engine = new GameLibrary(store, jobs, jobs);
+        await engine.Run(new(Title.Halo3, Operation.Install, disc), _ => { }, default);
+        data = store.Paths(Title.Halo3, store.Current.Halo3.Install).Data;
+        Prepared(data, 1187677365, 8537569);
+        File.WriteAllText(Path.Combine(data, "launcher.ini"), "disc_path=" + disc + "\n");
+        string moved = Path.Combine(temp.Root, "moved");
+        Directory.Move(disc, moved);
+        engine.Reconnect(Title.Halo3, moved, false);
+        await engine.Play(Title.Halo3);
+        Check(GamePaths.Preference(data, "disc_path") == moved && jobs.Called[^1].Arguments.Contains(moved), "PLAY works from the new folder");
     }
 
     private static void CheckUx(string? frames = null, string? font = null)
