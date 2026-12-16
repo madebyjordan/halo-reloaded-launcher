@@ -159,7 +159,7 @@ internal sealed class GameProcess : IGameProcess
     public async Task<RunResult> Run(Command command, Action<double, string>? progress, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!File.Exists(command.Program)) throw new FileNotFoundException($"Missing {Path.GetFileName(command.Program)}. Repair or relink the game.");
+        if (!File.Exists(command.Program)) throw new FileNotFoundException($"Missing {Path.GetFileName(command.Program)}. Repair the game or add it again.");
         using var process = new Process { StartInfo = command.StartInfo() };
         if (!process.Start()) throw new IOException("The game tool could not start.");
         using var registration = token.Register(() =>

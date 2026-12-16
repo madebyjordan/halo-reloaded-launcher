@@ -179,6 +179,9 @@ internal static partial class Tests
             "recognize each disc without being told which it is");
 
         var store = new LibraryStore(temp.Folder("library"));
+        var desktop = new DesktopIntegration(temp.Folder("existing launcher"), Path.Combine(temp.Root, "shortcut.lnk"), true);
+        File.WriteAllText(desktop.Target, "unowned");
+        int deployments = 0;
         var jobs = new Fixtures { Pause = true };
         var engine = new GameLibrary(store, jobs, jobs);
         AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions
@@ -194,7 +197,10 @@ internal static partial class Tests
             closed = false;
             window = new LauncherWindow(engine, automatic: false, openFolder: _ => Task.FromResult(true),
                 picker: (_, folder) => { asked = folder; return Task.FromResult(chosen); },
-                openUri: url => { opened = url; return Task.FromResult(true); });
+                openUri: url => { opened = url; return Task.FromResult(true); })
+            {
+                InstallDesktop = () => { deployments++; return desktop.Deploy("unused"); }
+            };
             window.Closed += (_, _) => closed = true;
             window.Show();
             Refresh();
@@ -379,6 +385,7 @@ internal static partial class Tests
         WaitFor(() => !engine.Busy && Has("HALO 3 Selected") && Has("DISC 2 Selected") && Has("HALO 3   +   ODST") &&
             ButtonFor("INSTALL") != null, "stopping goes back to the same discs");
         Check(store.Current.Halo3.Install == null && store.Current.Odst.Install == null, "nothing was installed");
+        Check(deployments == 0, "cancelled setup never attempts desktop installation");
         Press("INSTALL");
         WaitFor(() => Has("INSTALLING... 65%"), "and can start again from there");
         window.Close();
@@ -392,6 +399,10 @@ internal static partial class Tests
         Check(!closed && ButtonFor("Stop and exit") == null && window.Title == "Halo Reloaded" && store.Current.Halo3.Install != null &&
             store.Current.Odst.Install != null, "the question goes away when there is nothing left to stop");
 
+        WaitFor(() => Has("Game setup complete") && Has("destination is already in use"), "optional desktop conflict after both games succeed");
+        Check(deployments == 1 && File.ReadAllText(desktop.Target) == "unowned" && !desktop.Exists,
+            "existing launcher stays untouched and ODST installs");
+        Press("OK");
         Drop(h3Image);
         WaitFor(() => Has("Halo 3 is already installed"), "an installed game does not need its disc");
         Press("OK");
@@ -539,8 +550,12 @@ internal static partial class Tests
         Press("SET UP");
         Check(Has("Halo 3 needs setup") && ButtonFor("Set up") != null && ButtonFor("Use other files") != null, "setup with the files already here");
         Frame("needs-setup");
-        Escape();
-        store.Change(Title.Halo3, s => s with { Install = s.Install! with { NeedsSetup = false } });
+        int callsBeforePrepare = jobs.Called.Count;
+        Press("Set up");
+        WaitFor(() => !engine.Busy && !store.Current.Halo3.Install!.NeedsSetup && ButtonFor("PLAY") != null,
+            "preparing the existing folder returns to Play");
+        Check(jobs.Called.Skip(callsBeforePrepare).Any(c => c.Arguments.Contains("--prepare")) &&
+            store.Current.Halo3.Install!.Disc == disc, "setup actually prepares the selected disc");
         window.Close();
         Open();
 
@@ -684,6 +699,22 @@ internal static partial class Tests
         Drop(game.Entry);
         WaitFor(() => Has("Halo 3 is already installed"), "the same copy again changes nothing");
         Press("OK");
+        window.Close();
+
+        // Install ODST beside an existing Halo 3 even with a conflicting launcher destination.
+        var original = owned.Current.Halo3.Install;
+        owned.Change(Title.Odst, s => s with { LastDisc = extracted });
+        jobs = new Fixtures();
+        engine = new GameLibrary(owned, jobs, jobs);
+        Open();
+        window.BeginSetup(Title.Odst);
+        Press("INSTALL");
+        WaitFor(() => !engine.Busy && Has("Game setup complete") && Has("destination is already in use"),
+            "ODST finishes despite a conflicting desktop launcher");
+        Check(owned.Current.Odst.Install != null && owned.Current.Halo3.Install == original &&
+            File.ReadAllText(desktop.Target) == "unowned", "keep Halo 3 and the unowned launcher intact");
+        Press("OK");
+        Check(ButtonFor("PLAY") != null, "ODST ready after optional desktop warning");
         window.Close();
     }
 }

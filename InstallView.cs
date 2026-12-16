@@ -21,9 +21,14 @@ internal sealed partial class LauncherWindow
         public string? Maps { get; set; }
         public Dictionary<string, long> Sizes { get; } = new();
         public (string Text, bool Enough)? Space { get; set; }
-        public bool Desktop { get; set; } = DesktopIntegration.Available;
+        public bool Desktop { get; set; } = true;
         public bool Both => Sources.ContainsKey(Main.Other.Id);
     }
+
+    // Optional desktop registration must never be a prerequisite for game setup.
+    internal Func<string?>? InstallDesktop { get; init; } = DesktopIntegration.Available
+        ? () => DesktopIntegration.Installed ? null : DesktopIntegration.Install()
+        : null;
 
     private Draft? draft, unfinished;
     private Border? progressFill;
@@ -318,7 +323,6 @@ internal sealed partial class LauncherWindow
             if (draft != plan || operation != null || !plan.Sources.ContainsKey(plan.Main.Id)) return;
         }
         if (plan.Root != State.Root) engine.Store.Save(State with { Root = plan.Root });
-        if (plan.Desktop && !DesktopIntegration.Installed) DesktopIntegration.Install();
         var jobs = new List<Job>();
         foreach (var t in new[] { plan.Main, plan.Main.Other })
         {
@@ -328,7 +332,7 @@ internal sealed partial class LauncherWindow
         }
         if (plan.Maps != null && !plan.Sources.ContainsKey(Game.Halo3))
             jobs.Add(new(Games.Halo3, Operation.Maps, Mythic: plan.Maps));
-        await Execute(jobs);
+        await Execute(jobs, installDesktop: plan.Desktop);
     }
 
     private void StartSingle(Job job)
@@ -361,7 +365,7 @@ internal sealed partial class LauncherWindow
         }
     }
 
-    private async Task Execute(IReadOnlyList<Job> jobs)
+    private async Task Execute(IReadOnlyList<Job> jobs, bool installDesktop = false)
     {
         if (operation != null || launching) return;
         page = Page.Library;
@@ -474,6 +478,18 @@ internal sealed partial class LauncherWindow
                 ShowModal(panel);
             }
             else Message(title, (status + error).Trim());
+        }
+        else if (installDesktop && completed == jobs.Count && InstallDesktop != null && !closing)
+        {
+            string? warning;
+            try { warning = InstallDesktop(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception)
+            {
+                warning = Explain(ex);
+            }
+            if (!string.IsNullOrWhiteSpace(warning))
+                Message("Game setup complete", "You can play now. The launcher or its shortcuts need attention.\n\n" + warning);
         }
     }
 
