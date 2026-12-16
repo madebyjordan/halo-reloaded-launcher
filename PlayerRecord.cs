@@ -10,6 +10,14 @@ internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total 
     public string Achievements => Earned.HasValue
         ? Total.HasValue ? $"{Earned} of {Total}" : $"{Earned} earned" : "—";
 
+    internal static string Catalogue(string root) => Path.Combine(root, "odst_mythic", Title.Halo3.TitleId + ".spa");
+
+    internal static int? DiscTwoTotal(string root)
+    {
+        try { return ReadTable(Catalogue(root))?.Count; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     public static PlayerRecord Read(Title title, GameProfile player,
         Dictionary<string, Dictionary<int, int>?>? tables = null)
     {
@@ -27,8 +35,7 @@ internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total 
             if (!File.Exists(file) || new FileInfo(file).Length > 24 + 128 * 16) return new(name);
             var earned = EarnedIds(File.ReadAllBytes(file));
             if (earned == null) return new(name);
-            string dlc = Path.Combine(paths.Dlc, "odst_mythic", title.TitleId + ".spa");
-            var table = title == Title.Halo3 ? Table(dlc) : null;
+            var table = title == Title.Halo3 ? Table(Catalogue(paths.Dlc)) : null;
             table ??= Table(Path.Combine(paths.Data, "default.pe"));
             if (table == null || !earned.All(table.ContainsKey)) return new(name, earned.Count);
             return new(name, earned.Count, table.Count, earned.ToDictionary(key => key, key => table[key]));

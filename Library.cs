@@ -89,12 +89,60 @@ internal sealed record GamePaths(string Data, string Config, string Profiles, st
     public bool HasMaps => DiscMedia.ExtraMaps
         .All(name => File.Exists(Path.Combine(Dlc, "odst_mythic", name)));
 
+    public static string? FindDisc(Title t, string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return null;
+        try { path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        if (Path.GetFileName(path).Equals("maps", StringComparison.OrdinalIgnoreCase))
+            path = Path.GetDirectoryName(path)!;
+        return new[] { path, Path.Combine(path, "disc"), Path.Combine(path, "data", "disc") }
+            .FirstOrDefault(t.ValidDisc);
+    }
+
+    public static string? FindDlc(string path, bool requireCatalogue = false)
+    {
+        path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (Path.GetFileName(path) == "odst_mythic") path = Path.GetDirectoryName(path)!;
+        string? fallback = null;
+        foreach (var root in new[] { path, Path.Combine(path, "launcher-dlc"), Path.Combine(path, "dlc") })
+        {
+            if (!DiscMedia.ExtraMaps.All(map =>
+                new FileInfo(Path.Combine(root, "odst_mythic", map)) is { Exists: true, Length: > 0 })) continue;
+            if ((!requireCatalogue && root == path) || PlayerRecord.DiscTwoTotal(root) is > 49) return root;
+            fallback ??= root;
+        }
+        return requireCatalogue ? null : fallback;
+    }
+
+    public static bool HasMarketplacePackages(string folder)
+    {
+        if (!Directory.Exists(folder)) return false;
+        Span<byte> signature = stackalloc byte[4];
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
+        foreach (string file in Directory.EnumerateFiles(folder, "*", options).Take(512))
+        {
+            try
+            {
+                using var stream = File.OpenRead(file);
+                if (stream.Read(signature) == 4 && (signature.SequenceEqual("LIVE"u8) ||
+                    signature.SequenceEqual("PIRS"u8) || signature.SequenceEqual("CON "u8))) return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return false;
+    }
+
     public string? SavedDisc(Title t, Installation install)
     {
-        foreach (var dir in new[] { install.Disc, Preference(Data, "disc_path"), t == Title.Halo3 ? MacGame.Disc(Data) : null,
+        if (FindDisc(t, install.Disc) is { } known) return known;
+        string? preference = null;
+        try { preference = Preference(Data, "disc_path"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        foreach (var dir in new[] { preference, t == Title.Halo3 ? MacGame.Disc(Data) : null,
                                     Path.Combine(Data, "disc"),
                                     Path.Combine(install.Directory, "disc") })
-            if (dir != null && Path.IsPathFullyQualified(dir) && t.ValidDisc(dir)) return dir;
+            if (FindDisc(t, dir) is { } found) return found;
         return null;
     }
 
@@ -130,6 +178,16 @@ internal sealed class LibraryStore
     private readonly bool isolated;
     internal bool Isolated => isolated;
     public string SharedProfiles => Path.Combine(UserData, "halo-profiles");
+    private string ManagedOdstProfiles
+    {
+        get
+        {
+            if (OdstProfilesOverride != null) return OdstProfilesOverride;
+            string local = Path.Combine(State, "data", Title.Odst.Key, "profiles");
+            // New Linux libraries are self-contained. Preserve pre-existing shared saves.
+            return Platform == Target.Linux && !Directory.Exists(SharedProfiles) ? local : SharedProfiles;
+        }
+    }
     public string? OdstProfilesOverride { get; }
     public string LibraryFile => Path.Combine(State, "library.json");
     public string RecoveryFolder => Path.Combine(State, "recovery");
@@ -324,7 +382,7 @@ internal sealed class LibraryStore
         }
         if (install is not { Managed: false })
             return new(data, Path.Combine(data, t.Ini), h3 ? Path.Combine(data, "profiles") :
-                OdstProfilesOverride ?? SharedProfiles, Path.Combine(data, "launcher-dlc"));
+                ManagedOdstProfiles, Path.Combine(data, "launcher-dlc"));
         string here = install.Directory;
         bool windows = OperatingSystem.IsWindows();
         bool portable = File.Exists(Path.Combine(here, "portable.txt")) ||
@@ -339,6 +397,34 @@ internal sealed class LibraryStore
             ? SharedProfiles : Path.Combine(data, "profiles");
         return new(data, Xdg(prefix + "CONFIG", config), h3 ? profiles : Xdg("ODST_PROFILES", profiles),
             Xdg(prefix + "DLC", Path.Combine(data, "dlc")));
+    }
+
+    // Search only known library locations. Never guess between multiple disc dumps.
+    internal string? ResolveDisc(Title t)
+    {
+        var slot = Current[t];
+        var game = slot.Install;
+        if (game != null && Paths(t, game).SavedDisc(t, game) is { } saved) return saved;
+        if (GamePaths.FindDisc(t, slot.LastDisc) is { } last) return last;
+        if (IsMac) return null;
+        var candidates = new List<string?> { slot.Previous?.Disc, Path.Combine(UserData, t.UnixName, "disc"),
+            Path.Combine(Current.Root, "data", t.Key, "disc") };
+        var content = Path.Combine(Current.Root, "content", t.Key);
+        try
+        {
+            if (t == Title.Halo3)
+                candidates.AddRange(PreviousHaloData().Select(root => Path.Combine(root, "disc")));
+            if (Directory.Exists(content))
+            {
+                var dumps = Directory.EnumerateDirectories(content, "hr-*").Take(65).ToArray();
+                if (dumps.Length > 64) return null;
+                candidates.AddRange(dumps);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        var matches = candidates.Select(dir => GamePaths.FindDisc(t, dir)).OfType<string>()
+            .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     internal Slot LinkedSlot(Title title, Slot slot, Installation game)

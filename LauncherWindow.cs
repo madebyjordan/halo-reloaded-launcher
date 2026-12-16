@@ -141,7 +141,7 @@ internal sealed partial class LauncherWindow : Window
         else Draw();
     }
 
-    private void ReadPlayers()
+    private void ReadPlayers(bool refreshBehindDialog = false)
     {
         var snapshot = State;
         var profiles = engine.Profiles;
@@ -152,7 +152,7 @@ internal sealed partial class LauncherWindow : Window
             if (closing || !ReferenceEquals(profiles, engine.Profiles)) return;
             foreach (var t in engine.Store.Titles)
                 if (State[t].Install == snapshot[t].Install) records[t.Id] = results[t.Id];
-            if (operation == null && modal == null && !launching) Draw();
+            if (operation == null && (modal == null || refreshBehindDialog) && !launching) Draw();
         });
     }
 
@@ -340,6 +340,11 @@ internal sealed partial class LauncherWindow : Window
 
     private async Task Play()
     {
+        if (State.Profile == null && engine.Profiles.Name == PlayerProfiles.Default && engine.Profiles.Names.Length > 2)
+        {
+            SwitchProfile();
+            return;
+        }
         repairedPlayer = null;
         launching = true;
         checks?.Cancel();
@@ -372,6 +377,17 @@ internal sealed partial class LauncherWindow : Window
             Hide();
             var result = await engine.Play(selected, Progress);
             if (result.ExitCode == 78) SetupRequired();
+            else if (result.ExitCode == 6 && selected == HaloReloaded.Title.Halo3)
+            {
+                finished = true;
+                shaders = null;
+                string data = engine.Profiles[selected].Paths.Data;
+                var panel = Panel("Halo 3 closed unexpectedly", "Exit 6. Open the log folder and look for last-failed-halo3.log or halo3.log. " +
+                    "Remove private information before sharing the last few lines.");
+                panel.Children.Add(Row("Open log folder", () => OpenGameFolder(data), true));
+                panel.Children.Add(Row("OK", Dismiss));
+                ShowModal(panel);
+            }
             else if (result.ExitCode != 0)
                 result.RequireSuccess(result.PlayFailure(selected, engine.Profiles[selected].Paths.Data));
             if (result.ExitCode == 0) warning = engine.Recovery.Warning;
@@ -398,12 +414,13 @@ internal sealed partial class LauncherWindow : Window
     private void SetupRequired()
     {
         var game = Installed!;
-        var paths = engine.Store.Paths(selected, game);
-        string? folder = paths.SavedDisc(selected, game);
+        string? folder = engine.Store.ResolveDisc(selected);
         bool useFolder = folder != null && (game.Managed || selected.Id == Game.Odst);
         var panel = Panel("Setup required", useFolder
             ? $"Prepare {selected.Name} again using the existing disc folder. Profiles and saves will stay in place.\n{folder}"
             : $"Use your {selected.Media} to finish setup. Your saves and profiles will stay in place.");
+        if (!engine.Store.IsMac)
+            panel.Children.Add(Row("Find existing game files", GameFolders, !useFolder));
         if (useFolder)
             panel.Children.Add(Row("Prepare existing folder", () => StartSingle(new(selected, Operation.Prepare, folder))));
         panel.Children.Add(Row(game.Managed ? "Choose game files" : "Open existing setup", () =>

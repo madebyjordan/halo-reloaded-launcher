@@ -75,6 +75,7 @@ internal static partial class Tests
                 ProfileSharing().GetAwaiter().GetResult();
                 LegacyProfiles().GetAwaiter().GetResult();
                 RecoveryTests().GetAwaiter().GetResult();
+                FolderRecovery().GetAwaiter().GetResult();
                 Lifecycle().GetAwaiter().GetResult();
                 GameBranches().GetAwaiter().GetResult();
                 Interrupted();

@@ -161,8 +161,10 @@ internal sealed record PlayerProfiles(string Name, string[] Names, GameProfile H
             [Preference(h3.Data), Preference(odst.Data), Preference(installedH3), Preference(installedOdst)];
         var names = catalogs.Values.SelectMany(c => c.Names).Concat(library.KnownProfiles).Concat(library.Players.Select(x => x.Name))
             .Concat(prefs).Append(library.Profile).Where(Named).Select(s => s!).Distinct(Tags).Order(Tags).ToArray();
+        // Old standalone installs can disagree. Never persist whichever one we happened to scan first.
+        var preferences = prefs.Where(Named).Distinct(Tags).ToArray();
         var wanted = library.Profile ?? library.Players.FirstOrDefault(p => p.Played != null)?.Name ??
-            prefs.FirstOrDefault(Named) ?? (names.Length == 1 ? names[0] : Default);
+            (preferences.Length == 1 ? preferences[0] : names.Length == 1 ? names[0] : Default);
         // The native offline ID hashes the exact spelling. Keep the last verified
         // spelling even if a stale catalog changes its capitalization.
         var name = library.Players.FirstOrDefault(p => Tags.Equals(p.Name, wanted))?.Name ??

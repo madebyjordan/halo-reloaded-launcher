@@ -61,11 +61,12 @@ internal sealed record Command(string Program, string[] Arguments, string? Manag
             SelectedPlayer: !builtin && args[0] == "--play" ? profile.Name : null);
     }
 
-    public static Command Prepare(Title t, Installation game, string folder, string data, GameProfile profile)
+    public static Command Prepare(Title t, Installation game, string folder, string data, GameProfile profile, string? existingDlc = null)
     {
         var args = new List<string> { "--prepare", "--disc", folder, "--jobs", "1" };
         if (game.Managed) args.AddRange(["--data", data, "--config", Path.Combine(data, t.Ini)]);
-        if (t == Title.Halo3 && game.Mythic != null) args.Add("--odst-dlc=" + game.Mythic);
+        if (existingDlc != null) args.AddRange(["--dlc", existingDlc]);
+        else if (t == Title.Halo3 && game.Mythic != null) args.Add("--odst-dlc=" + game.Mythic);
         return ForPlayer(t, game, args, data, profile);
     }
 
@@ -79,6 +80,8 @@ internal sealed record Command(string Program, string[] Arguments, string? Manag
             args.AddRange(["--disc", game.Disc, "--data", paths.Data, "--config", paths.Config]);
             if (t == Title.Halo3) args.AddRange(["--dlc", paths.Dlc]);
         }
+        else if (game.LinkedPaths != null && t.ValidDisc(game.Disc))
+            args.AddRange(["--disc", game.Disc!]);
         return ForPlayer(t, game, args, paths.Data, profile);
     }
 
@@ -93,6 +96,8 @@ internal sealed record RunResult(int ExitCode, string Message)
 {
     public string PlayFailure(Title title, string data)
     {
+        if (title == Title.Halo3 && ExitCode == 6 && Message.Contains("halo3.log", StringComparison.OrdinalIgnoreCase))
+            return Message.Trim();
         if (title == Title.Halo3 && ExitCode == 6)
             return $"Halo 3 exited unexpectedly. Check the end of {Path.Combine(data, "halo3.log")} for crash details.";
         return $"{title.Name} exited unexpectedly.";
@@ -124,6 +129,7 @@ internal sealed record RunResult(int ExitCode, string Message)
 
     public void RequireSuccess(string context)
     {
+        if (ExitCode != 0 && context == Message.Trim()) throw new IOException(context);
         if (ExitCode != 0)
             throw new IOException(string.IsNullOrWhiteSpace(Message) ? $"{context} (exit {ExitCode})." : $"{context}\n{Message}");
     }

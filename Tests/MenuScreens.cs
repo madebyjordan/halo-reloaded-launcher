@@ -189,6 +189,16 @@ internal static partial class Tests
             window.Show();
             Refresh();
             Press("Settings");
+            if (!library.IsMac)
+            {
+                Press("Game folders");
+                Check(ButtonFor("Locate extracted game disc") != null &&
+                    (ButtonFor("Locate installed DLC") != null) == (title == Title.Halo3), "reconnect only applicable files");
+                Press("Open game data");
+                Check(openedFolder == data, "folder hub opens active player data");
+                Press("Done");
+                Press("Settings");
+            }
             Press("Open data folder");
             Check(openedFolder == data && (!linked || data == original) && !Directory.Exists(forge),
                 "offline settings open the game's active data folder without creating Forge");

@@ -172,6 +172,7 @@ internal sealed class Fixtures : IPackages, IGameProcess
                 {
                     Write(data, "shaders/halo3_shaders.pack", Version);
                     Write(data, "shaders/abi.txt", "1");
+                    if (command.Arguments.Contains("--dlc")) Write(data, "shaders/dlc.txt", "1");
                     if (command.Arguments.Any(arg => arg.StartsWith("--odst-dlc=")))
                     {
                         foreach (string map in DiscMedia.ExtraMaps) Write(data, "launcher-dlc/odst_mythic/" + map);

@@ -215,6 +215,78 @@ internal sealed partial class LauncherWindow
         Message(title, "Open this path in your file manager.\n" + path);
     });
 
+    private void GameFolders()
+    {
+        if (Installed is not { } game) return;
+        var t = selected;
+        var paths = engine.Store.Paths(t, game);
+        string? disc = engine.Store.ResolveDisc(t);
+        var panel = Panel(t.Name + " folders", "Use existing files where they are. No ISO is needed if the extracted disc is complete.");
+        void Open(string label, string path) => panel.Children.Add(Row(label, () => OpenGameFolder(path)));
+        void Connect(string folder, bool maps)
+        {
+            engine.Reconnect(t, folder, maps);
+            records.Clear();
+            profileHealth = null;
+            Draw();
+            ReadPlayers(refreshBehindDialog: true);
+            CheckProfileHealth();
+            GameFolders();
+        }
+        void Browse(bool maps) => Run(async () =>
+        {
+            string? path = await Pick(maps ? "DLC or odst_mythic folder" : "Game disc, maps or data folder", true);
+            if (path != null && !closing && selected == t && Installed == game) Connect(path, maps);
+        });
+        var player = engine.Profiles[t];
+        panel.Children.Add(Info($"Local profile ? {player.Name}\n{player.Paths.Profiles}\nGame data\n{paths.Data}"));
+        panel.Children.Add(Row("Switch profile", () => { Dismiss(); SwitchProfile(); }));
+        panel.Children.Add(Info("Game disc\n" + (disc ?? "Not found. Select the folder containing default.xex and maps.")));
+        if (disc != null)
+        {
+            if (disc != game.Disc) panel.Children.Add(Row("Use detected game disc", () => Connect(disc, false), true));
+            Open("Open disc folder", disc);
+        }
+        panel.Children.Add(Row("Locate extracted game disc", () => Browse(false)));
+        if (t == Games.Halo3)
+        {
+            var status = Info("Checking Disc 2 files?\n" + paths.Dlc);
+            var recovery = new StackPanel { Spacing = 7 };
+            panel.Children.Add(status);
+            panel.Children.Add(recovery);
+            Run(async () =>
+            {
+                var legacy = Path.Combine(engine.Store.UserData, t.UnixName);
+                var (maps, total, other) = await Task.Run(() =>
+                {
+                    bool found = paths.HasMaps;
+                    int? count = PlayerRecord.DiscTwoTotal(paths.Dlc);
+                    string? alternate = null;
+                    if (!found || count is not > 49)
+                        alternate = GamePaths.FindDlc(paths.Data, true) ?? GamePaths.FindDlc(legacy, true)
+                            ?? (found ? null : GamePaths.FindDlc(legacy));
+                    return (found, count, alternate);
+                });
+                if (closing || selected != t || Installed != game || status.Parent != panel) return;
+                status.Text = (maps ? "Disc 2 maps installed" : "Disc 2 maps not found") + "\n" + paths.Dlc +
+                    (total != null ? $"\nDLC catalogue ? {total} achievements" :
+                        maps ? "\nMissing or unreadable 4D5307E6.spa. Locate the complete Disc 2 folder to restore the expanded list." : "");
+                if (other != null && !ProfileFiles.Paths.Equals(other, paths.Dlc))
+                {
+                    recovery.Children.Add(Info("Other Disc 2 folder found\n" + other));
+                    recovery.Children.Add(Row("Use detected Disc 2 maps", () => Connect(other, true)));
+                }
+            });
+            panel.Children.Add(Row("Locate installed DLC", () => Browse(true)));
+            panel.Children.Add(Row("Open DLC folder", () => OpenGameFolder(paths.Data, dlc: paths.Dlc)));
+        }
+        Open("Open game data", paths.Data);
+        Open("Open profiles", engine.Profiles[t].Paths.Profiles);
+        Open("Open library", State.Root);
+        panel.Children.Add(Row("Done", Dismiss));
+        ShowModal(panel);
+    }
+
     private void ShowSettings()
     {
         if (Installed is not { } game) return;
@@ -227,6 +299,7 @@ internal sealed partial class LauncherWindow
         if (t == Games.Halo3)
             folders.Children.Add(Row("Open Forge folder", () => OpenGameFolder(paths.Data, forge: true), width: 296));
         panel.Children.Add(folders);
+        if (!engine.Store.IsMac) panel.Children.Add(Row("Game folders", GameFolders));
         if (t == Games.Halo3)
             panel.Children.Add(Row("Marketplace DLC", () =>
             {

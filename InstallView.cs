@@ -40,7 +40,7 @@ internal sealed partial class LauncherWindow
         page = Page.Library;
         selected = title;
         draft = new Draft(title, State.Root);
-        string? folder = State[title].Install?.Disc ?? State[title].LastDisc;
+        string? folder = engine.Store.ResolveDisc(title);
         if (engine.Store.IsMac && !title.ValidDisc(folder)) folder = MacGame.Disc(engine.Store.Paths(title).Data);
         if (folder != null && title.ValidDisc(folder)) draft.Sources[title.Id] = folder;
         Draw();
@@ -126,7 +126,7 @@ internal sealed partial class LauncherWindow
         if (draft is not { } plan) return;
         string? path = await Pick(t.Media + (folder ? " folder" : " ISO"), folder);
         if (path == null) return;
-        var source = folder ? t.RequireDisc(path) : path;
+        var source = folder ? GamePaths.FindDisc(t, path) ?? t.RequireDisc(path) : path;
         if (!folder) await Task.Run(() => DiscMedia.Require(source, t));
         if (draft != plan || operation != null || closing) return;
         if (!folder && (source == plan.Maps || plan.Sources.GetValueOrDefault(t.Other.Id) == source))
@@ -241,7 +241,7 @@ internal sealed partial class LauncherWindow
         foreach (var t in new[] { plan.Main, plan.Main.Other })
         {
             if (!plan.Sources.TryGetValue(t.Id, out var path)) continue;
-            string? extra = t == Games.Halo3 ? plan.Maps ?? (engine.Store.IsMac && HasMaps ? null : State[t].LastMythic) : null;
+            string? extra = t == Games.Halo3 ? plan.Maps ?? (HasMaps ? null : State[t].LastMythic) : null;
             jobs.Add(new(t, State[t].Install == null ? Operation.Install : Operation.Prepare, path, extra));
         }
         if (plan.Maps != null && !plan.Sources.ContainsKey(Game.Halo3))

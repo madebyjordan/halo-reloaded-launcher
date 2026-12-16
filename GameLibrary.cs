@@ -63,6 +63,30 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         RefreshProfiles();
     }
 
+    public void Reconnect(Title t, string folder, bool maps)
+    {
+        if (Busy || Store.NeedsLibraryRecovery || Recovery.Interrupted || Store.IsMac)
+            throw new InvalidOperationException("Finish the current operation before changing folders.");
+        var game = State[t].Install ?? throw new InvalidOperationException("Install the game first.");
+        if (maps)
+        {
+            if (t != Title.Halo3) throw new InvalidOperationException("Disc 2 maps are for Halo 3.");
+            string dlc = GamePaths.FindDlc(folder) ?? (GamePaths.HasMarketplacePackages(folder)
+                ? Path.GetFullPath(folder) : throw new InvalidDataException(
+                    "Choose a folder with Marketplace packages or all 13 installed odst_mythic maps. For an extracted Disc 2, use Add DLC."));
+            game = game with { LinkedPaths = Store.Paths(t, game) with { Dlc = dlc }, Mythic = null };
+        }
+        else
+        {
+            string disc = GamePaths.FindDisc(t, folder) ?? t.RequireDisc(folder);
+            game = game with { Disc = disc };
+        }
+        // Let the native readiness check decide whether a rebuild is needed.
+        Store.Change(t, slot => slot with { Install = game with { NeedsSetup = false },
+            LastDisc = game.Disc, LastMythic = game.Mythic });
+        RefreshProfiles();
+    }
+
     public void Remove(Title t)
     {
         Store.Platform.Require(t);
@@ -99,9 +123,10 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         Store.Change(t, s => s with
         {
             Install = !old.Managed || !active.Managed ? old :
-                old with { Disc = active.Disc, Mythic = active.Mythic, NeedsSetup = false },
+                old with { Disc = active.Disc, Mythic = active.Mythic, LinkedPaths = active.LinkedPaths, NeedsSetup = false },
             Previous = active
         });
+        RefreshProfiles();
     }
 
     public async Task Run(Job job, Action<Work> progress, CancellationToken token)
@@ -149,11 +174,16 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
             return;
         }
         var pathsForGame = Store.Paths(t, installed);
-        var source = job.Source ?? installed?.Disc;
-        if (update && installed is { Managed: false })
-            source = pathsForGame.SavedDisc(t, installed) ?? source;
+        var source = job.Source ?? (installed == null ? null : Store.ResolveDisc(t) ?? installed.Disc);
         bool iso = !update && source != null && File.Exists(source) && source.EndsWith(".iso", StringComparison.OrdinalIgnoreCase);
         var mythic = job.Mythic ?? (Store.IsMac && !update && pathsForGame.HasMaps ? null : installed?.Mythic);
+        string? reuse = null;
+        if (!update && !Store.IsMac && t == Title.Halo3 && job.Mythic == null)
+        {
+            if (pathsForGame.HasMaps && !File.Exists(mythic) && !Directory.Exists(mythic))
+                reuse = GamePaths.FindDlc(pathsForGame.Dlc);
+            if (reuse != null) mythic = null;
+        }
         if (mythic != null && t != Title.Halo3) throw new InvalidDataException("Disc 2 supplies Halo 3 multiplayer maps.");
         if (job.Mode == Operation.Maps && mythic == null) throw new InvalidDataException("Choose an ODST Disc 2 ISO or extracted folder.");
         if (!update && !iso) t.RequireDisc(source ?? "");
@@ -216,6 +246,8 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         string program = replace ? tx.ProgramDir : installed!.Directory;
         var next = new Installation(Path.Combine(program, Store.Platform.Entry(t)), release?.Version ?? installed!.Version,
             true, iso ? tx.DiscDir : source, mythic, LinkedPaths: installed?.Managed == false ? pathsForGame : installed?.LinkedPaths);
+        if (job.Mythic != null && next.LinkedPaths != null && !Store.IsMac)
+            next = next with { LinkedPaths = pathsForGame with { Dlc = Path.Combine(pathsForGame.Data, "launcher-dlc") } };
         if (release != null)
         {
             Report(.01, "Downloading " + t.Name);
@@ -239,15 +271,21 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
                 extracted.RequireSuccess($"Choose a valid {t.Media} image.");
             }
             string folder = t.RequireDisc(next.Disc!);
-            if (!Store.IsMac && t == Title.Halo3 && mythic == null && pathsForGame.HasMaps)
+            if (!Store.IsMac && t == Title.Halo3 && mythic == null && reuse == null && pathsForGame.HasMaps)
                 throw new InvalidDataException("Choose your Disc 2 ISO or extracted folder so setup can keep the installed maps.");
             double start = iso ? .64 : replace ? .26 : .02;
             Report(start, "Preparing " + t.Name);
             var setup = Store.IsMac ? MacGame.Launch(next, Profiles[t], tx.Prepared, folder)
-                : Command.Prepare(t, next, folder, tx.Prepared, Profiles[t]);
+                : Command.Prepare(t, next, folder, tx.Prepared, Profiles[t], reuse);
             var result = await processes.Run(setup,
                 (f, msg) => Report(start + (.98 - start) * f, msg), token);
             result.RequirePrepared(t, tx.Prepared, pathsForGame.Data);
+            if (reuse != null)
+            {
+                string stamp = Path.Combine(tx.Prepared, "shaders", "dlc.txt");
+                if (!File.Exists(stamp) || File.ReadAllText(stamp).Trim() != "1")
+                    throw new InvalidDataException("Update Halo 3 to reuse installed DLC during setup. Your existing files were kept.");
+            }
         }
         token.ThrowIfCancellationRequested();
         Report(.99, "Saving installation");
@@ -289,6 +327,11 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         {
             var slot = State[t];
             var game = slot.Install ?? throw new InvalidOperationException("Install this game first.");
+            if (game.Managed && !t.ValidDisc(game.Disc) && Store.ResolveDisc(t) is { } recovered)
+            {
+                game = game with { Disc = recovered };
+                Store.Change(t, s => s with { Install = game, LastDisc = recovered });
+            }
             if (game.NeedsSetup || (game.Managed && !t.ValidDisc(game.Disc)))
                 return new(78, "Select the original disc folder or prepare the game again.");
             RefreshProfiles();
