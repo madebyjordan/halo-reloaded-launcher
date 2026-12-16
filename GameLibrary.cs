@@ -262,8 +262,8 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         if (release != null)
         {
             Report(.01, "Downloading " + t.Name);
-            await packages.Fetch(release, tx.Archive, f => Report(.01 + f * (update ? .80 : .22), "Downloading " + t.Name), token);
-            Report(update ? .83 : .24, "Opening verified package");
+            await packages.Fetch(release, tx.Archive, f => Report(.01 + f * (update ? .80 : .05), "Downloading " + t.Name), token);
+            Report(update ? .83 : .065, "Opening verified package");
             packages.Unpack(release, tx.Archive, program, Store.Platform, token);
             tx.RecordProgram();
         }
@@ -272,24 +272,27 @@ internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameP
         // must remain possible with the original image on a disconnected drive.
         if (!update)
         {
+            // Halo 3 builds its shaders after the copy, which takes longer. ODST comes with them.
+            double copied = t == Title.Odst ? .90 : .28;
             if (iso)
             {
-                Report(.26, "Extracting disc");
+                Report(.07, "Extracting disc");
                 var extract = Store.IsMac ? new Command(MacGame.Tool(program, "xiso"), ["extract", "--progress", source!, tx.DiscDir])
                     : Command.Extract(t, program, source!, tx.DiscDir);
                 var extracted = await processes.Run(extract,
-                    (f, _) => Report(.26 + .37 * f, "Extracting disc"), token);
+                    (f, _) => Report(.07 + (copied - .07) * f, "Extracting disc"), token);
                 extracted.RequireSuccess($"Choose a valid {t.Media} image.");
             }
             string folder = t.RequireDisc(next.Disc!);
             if (!Store.IsMac && t == Title.Halo3 && mythic == null && reuse == null && pathsForGame.HasMaps)
                 throw new InvalidDataException("Choose your Disc 2 ISO or extracted folder so setup can keep the installed maps.");
-            double start = iso ? .64 : replace ? .26 : .02;
+            double start = iso ? copied : replace ? .07 : .02;
+            var pace = new SetupPace();
             Report(start, "Preparing " + t.Name);
             var setup = Store.IsMac ? MacGame.Launch(next, Profiles[t], tx.Prepared, folder)
                 : Command.Prepare(t, next, folder, tx.Prepared, Profiles[t], reuse);
             var result = await processes.Run(setup,
-                (f, msg) => Report(start + (.98 - start) * f, msg), token);
+                (f, msg) => Report(start + (.98 - start) * pace.At(f, msg), msg), token);
             result.RequirePrepared(t, tx.Prepared, pathsForGame.Data);
             if (reuse != null)
             {

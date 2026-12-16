@@ -28,6 +28,7 @@ internal sealed class Fixtures : IPackages, IGameProcess
     public List<(Game Game, bool Beta, string? Exact)> Lookups { get; } = new();
     public List<Command> Called { get; } = new();
     public int Exit;
+    public string ExitMessage = "";
     public bool FailNext;
     public bool InvalidPackage;
     public bool Pause;
@@ -191,7 +192,7 @@ internal sealed class Fixtures : IPackages, IGameProcess
             progress?.Invoke(.25, "HALO3_SHADER_REPAIR");
             progress?.Invoke(1, "HALO3_SHADER_REPAIR");
         }
-        return new(command.Arguments[0] == "--play" ? Exit : 0, "");
+        return command.Arguments[0] == "--play" ? new(Exit, ExitMessage) : new(0, "");
     }
     internal bool ShaderRepair { get; set; }
 }

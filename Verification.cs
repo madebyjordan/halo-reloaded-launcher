@@ -33,9 +33,19 @@ internal static class Verification
         return "Unavailable for this build";
     }
 
+    internal const string Manifest = "bin/files.sha256";
+
     public static string Check(string root)
     {
-        var manifest = RegularFile(root, "bin/files.sha256");
+        var changed = Changed(root, out int total);
+        return changed.Count == 0
+            ? $"All {total} listed files match the local manifest. This check cannot establish the publisher or detect changes to the manifest itself."
+            : $"{changed.Count} missing or changed. Check the release hashes before playing.\n" + string.Join("\n", changed.Take(10));
+    }
+
+    internal static List<string> Changed(string root, out int total)
+    {
+        var manifest = RegularFile(root, Manifest);
         if (new FileInfo(manifest).Length > 512 * 1024) throw new InvalidDataException("Manifest too large.");
         var lines = File.ReadAllLines(manifest);
         if (lines.Length < 2 || lines[^1] != "END") throw new InvalidDataException("Incomplete game manifest.");
@@ -56,8 +66,7 @@ internal static class Verification
         }
         if (!seen.IsSupersetOf(new[] { "Halo3.exe", "bin/halo3.exe", "bin/update.ps1", "VERSION", "BUILD_MANIFEST.txt" }))
             throw new InvalidDataException("Missing core entries in the game manifest.");
-        return changed.Count == 0
-            ? $"All {seen.Count} listed files match the local manifest. This check cannot establish the publisher or detect changes to the manifest itself."
-            : $"{changed.Count} missing or changed. Check the release hashes before playing.\n" + string.Join("\n", changed.Take(10));
+        total = seen.Count;
+        return changed;
     }
 }

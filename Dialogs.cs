@@ -441,7 +441,7 @@ internal sealed partial class LauncherWindow
         var updates = new List<(string, Action)>();
         if (!State.Offline) updates.Add(("Check for updates", () => CheckReleases(true, t)));
         updates.Add(("Channel   ·   " + State[t].Branch, () => SelectChannel(ShowSettings)));
-        if (State[t].Previous is { } old && File.Exists(old.Entry))
+        if (State[t].Previous is { } old && File.Exists(old.Entry) && !(old.Managed && game.Managed && old.Version == game.Version))
             updates.Add((old.Managed ? "Return to " + old.Version : "Use original copy", () =>
             {
                 var confirm = old.Managed

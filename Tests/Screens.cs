@@ -163,7 +163,7 @@ internal static partial class Tests
                 Thread.Yield();
             }
         }
-        PumpUntil(() => Has("INSTALLING... 75%"));
+        PumpUntil(() => Has("INSTALLING... 53%"));
         Frame("installing");
         fixtures.Continue.TrySetResult(true);
         PumpUntil(() => Has("ODST") && Has("PLAY") && !engine.Busy);
@@ -229,12 +229,12 @@ internal static partial class Tests
         Press("Close");
         Frame("both");
         Click(117, 620);
-        PumpUntil(() => fresh.Current.Halo3.Install != null && Has("INSTALLING... 75%"));
+        PumpUntil(() => fresh.Current.Halo3.Install != null && Has("INSTALLING... 53%"));
         var complete = fresh.Current.Halo3;
         Click(1021, 644);
         Check(Has("Stop installing ODST?") && pair.Busy, "Cancel asks before discarding the work");
         Press("Keep going");
-        Check(Has("INSTALLING... 75%") && Has("ODST, 2 of 2   ·   Preparing") && pair.Busy, "a mistaken Cancel loses nothing");
+        Check(Has("INSTALLING... 53%") && Has("ODST, 2 of 2   ·   Preparing") && pair.Busy, "a mistaken Cancel loses nothing");
         Click(1021, 644);
         Frame("confirm-cancel");
         Press("Stop");
@@ -245,6 +245,7 @@ internal static partial class Tests
         Check(Has("INSTALL ODST") && Has("PLAY"), "library remains usable after cancellation");
         jobs.Pause = false;
         Click(120, 365);
+        Check(Has("DISC 1 Selected") && Has(Path.GetFileName(odstFolder)), "the disc chosen before is still there");
         Click(496, 307);
         PumpUntil(() => Has("DISC 1 Selected"));
         Click(109, 625);

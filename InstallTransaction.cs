@@ -113,13 +113,16 @@ internal sealed class InstallTransaction : IDisposable
             }
         }
         var old = store.Current[title];
-        var previous = job.NewProgram ? old.Install : old.Previous;
+        // A repair replaces the same version. There is no reason to go back to the copy that needed it.
+        bool repaired = job.NewProgram && old.Install is { Managed: true } was && was.Version == game.Version;
+        var previous = job.NewProgram && !repaired ? old.Install : old.Previous;
         var slot = old with { Install = game, Previous = previous, Transaction = Id, LastDisc = game.Disc, LastMythic = game.Mythic };
         if (job.NewProgram)
             slot = slot with { UpdateHistory = old.UpdateHistory
                 .Prepend($"{DateTimeOffset.UtcNow:yyyy-MM-dd HH:mm} UTC   {game.Version}").Take(10).ToArray() };
         store.Save(store.Current.With(title, slot) with { Selected = title.Id });
-        if (job.NewProgram && old.Previous != null) Retire(title, old.Previous);
+        if (repaired) Retire(title, old.Install!);
+        else if (job.NewProgram && old.Previous != null) Retire(title, old.Previous);
     }
 
     public void Dispose()
@@ -157,6 +160,22 @@ internal sealed class InstallTransaction : IDisposable
         if (paths.Any(p => p.Contains('\n') || p.Contains('\r') || p == Receipt))
             throw new InvalidDataException("Unexpected filename in game package.");
         LibraryStore.AtomicText(Path.Combine(ProgramDir, Receipt), title.Key + "\n" + string.Join('\n', paths));
+    }
+
+    // Whether part of a downloaded program is gone or changed, for example after a virus scanner removed it.
+    public static bool Damaged(Title title, Installation game)
+    {
+        if (!game.Managed) return false;
+        try
+        {
+            var receipt = Path.Combine(game.Directory, Receipt);
+            if (!File.Exists(game.Entry)) return true;
+            if (File.Exists(receipt) && File.ReadAllLines(receipt) is { Length: > 1 } names && names[0] == title.Key &&
+                names.Skip(1).Any(name => !File.Exists(Packages.Resolve(game.Directory, name)))) return true;
+            return File.Exists(Path.Combine(game.Directory, Verification.Manifest)) &&
+                Verification.Changed(game.Directory, out _).Count > 0;
+        }
+        catch (Exception e) when (ProfileFiles.FileProblem(e)) { return false; }
     }
 
     public static void Retire(Title title, Installation game)

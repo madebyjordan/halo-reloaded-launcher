@@ -25,7 +25,7 @@ internal sealed partial class LauncherWindow
         public bool Both => Sources.ContainsKey(Main.Other.Id);
     }
 
-    private Draft? draft;
+    private Draft? draft, unfinished;
     private Border? progressFill;
     private TextBlock? progressText, progressStep;
     private DispatcherTimer? installClock;
@@ -54,6 +54,16 @@ internal sealed partial class LauncherWindow
         string? folder = engine.Store.ResolveDisc(title);
         if (engine.Store.IsMac && !title.ValidDisc(folder)) folder = MacGame.Disc(engine.Store.Paths(title).Data);
         if (folder != null && title.ValidDisc(folder)) draft.Sources[title.Id] = folder;
+        else if (unfinished?.Sources.GetValueOrDefault(title.Id) is { } chosen && Path.Exists(chosen))
+        {
+            draft.Sources[title.Id] = chosen;
+            draft.Sizes[chosen] = unfinished.Sizes.GetValueOrDefault(chosen);
+        }
+        if (title == Games.Halo3 && !HasMaps && unfinished?.Maps is { } extra && Path.Exists(extra))
+        {
+            draft.Maps = extra;
+            draft.Sizes[extra] = unfinished.Sizes.GetValueOrDefault(extra);
+        }
         Draw();
         if (draft.Sources.Count > 0) MeasureSpace(draft);
     }
@@ -418,7 +428,10 @@ internal sealed partial class LauncherWindow
             Title = "Halo Reloaded";
             if (cancelPrompt != null && modal == cancelPrompt) Dismiss();
             cancelPrompt = null;
-            if (completed > 0 || cancelled)
+            // Stopping returns to the setup screen with the same discs. After the first of two games, the other
+            // one keeps its disc for later.
+            if (completed < jobs.Count && draft != null) unfinished = draft;
+            if (completed > 0 || (cancelled && draft == null))
             {
                 draft = null;
                 selected = completed > 0 ? first : Games.For(State.Selected);

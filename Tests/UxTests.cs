@@ -53,6 +53,7 @@ internal static partial class Tests
                 Check(FileSearch.Look(store, [direct]) is { Games: [var same], Discs: [] } && same.Path == entry, "a game's folder or program is enough");
         }
         CheckMovedDisc().GetAwaiter().GetResult();
+        CheckPace();
         string home = OperatingSystem.IsWindows() ? @"C:\Users\Sam" : "/home/sam";
         Check(LauncherWindow.Redact($"Log: {home}/a.log", home) == "Log: ~/a.log" && LauncherWindow.Redact("/ok", "/") == "/ok",
             "copied details leave out the account folder");
@@ -62,6 +63,37 @@ internal static partial class Tests
         var report = LauncherWindow.ReportPage(Title.Odst, "v0.3.3", "Exit code 6 & more");
         Check(report.AbsoluteUri == "https://github.com/madebyjordan/odst-reloaded/issues/new?template=bug_report.yml&version=v0.3.3&logs=Exit%20code%206%20%26%20more",
             "the report form is filled in");
+    }
+
+    // Two real setups on one computer, as seconds, the game's own progress, and whether it was building shaders.
+    private static void CheckPace()
+    {
+        (double Time, double Reported, bool Shaders)[][] runs =
+        [
+            // Halo 3 v1.0.0-beta.7 with Disc 2
+            [(0.1, 0.02, false), (4.2, 0.14, false), (12, 0.38, false), (12.3, 0.4, true), (25.9, 0.46, true),
+             (29.8, 0.55, true), (30.2, 0.61, true), (30.5, 0.65, true), (30.9, 0.7, true), (31.2, 0.75, true),
+             (40.4, 0.8, true), (50.8, 0.85, true), (61.5, 0.9, true), (73.5, 0.95, true), (78.1, 1, false)],
+            // Halo 3 v0.20.4
+            [(0.1, 0.02, false), (0.2, 0.05, true), (13.6, 0.14, true), (16.4, 0.26, true), (17, 0.46, true),
+             (17.3, 0.55, true), (17.4, 0.61, true), (62.5, 0.65, true), (137.9, 0.7, true), (197.8, 0.75, true),
+             (255.3, 0.8, true), (263.1, 0.85, true), (271.2, 0.9, true), (278.6, 0.95, true), (281.7, 1, false)]
+        ];
+        foreach (var run in runs)
+        {
+            var pace = new SetupPace();
+            double total = run[^1].Time, last = 0;
+            foreach (var (time, reported, shaders) in run)
+            {
+                double shown = pace.At(reported, shaders ? "Building shaders" : "Preparing");
+                Check(shown >= last && shown <= 1, "setup progress never goes back");
+                Check(Math.Abs(shown - time / total) < .18, $"after {time:0} of {total:0} s the bar shows {shown:P0}");
+                last = shown;
+            }
+            Check(last == 1, "setup ends at the end");
+        }
+        var odd = new SetupPace();
+        Check(odd.At(1, "Building shaders") == 1 && odd.At(.5, "Building shaders") == 1 && new SetupPace().At(0, "") == 0, "unexpected reports stay on the bar");
     }
 
     // A disc folder that moved does not need another setup. A different disc does.
@@ -321,27 +353,34 @@ internal static partial class Tests
         Frame("setup-both");
 
         Press("INSTALL");
-        WaitFor(() => Has("INSTALLING... 87%") && Has("Halo 3, 1 of 2   ·   Preparing"), "named step");
-        Check(window.Title == "87%   ·   Halo 3   ·   Halo Reloaded", "progress in the taskbar");
+        WaitFor(() => Has("INSTALLING... 65%") && Has("Halo 3, 1 of 2   ·   Preparing"), "named step");
+        Check(window.Title == "65%   ·   Halo 3   ·   Halo Reloaded", "progress in the taskbar");
         jobs.Live!(.6815, "Building shaders");
         WaitFor(() => Has("Building shaders"), "a new step at the same percentage is shown");
         double Filled() => window.GetVisualDescendants().OfType<Border>().Where(b => b is { Height: 12, Transitions.Count: 1 }).Single().Bounds.Width;
         var lights = new HashSet<double>();
         var gliding = System.Diagnostics.Stopwatch.StartNew();
-        while ((Filled() < 515 || lights.Count < 4) && gliding.Elapsed < TimeSpan.FromSeconds(5))
+        while ((Filled() < 384 || lights.Count < 4) && gliding.Elapsed < TimeSpan.FromSeconds(5))
         {
             AvaloniaHeadlessPlatform.ForceRenderTimerTick(1);
             Refresh();
             lights.Add(window.GetVisualDescendants().OfType<Border>().Single(b => b is { Width: 130, Height: 12 }).Bounds.X);
             Thread.Sleep(10);
         }
-        Check(Filled() is > 515 and < 525 && lights.Count >= 4, "the bar glides to its place and a light keeps moving");
+        Check(Filled() is > 384 and < 394 && lights.Count >= 4, "the bar glides to its place and a light keeps moving");
         Frame("progress");
         Escape();
         Check(Has("Stop installing Halo 3?") && ButtonFor("Close") == null && engine.Busy, "Escape asks first");
         Frame("stop");
         Enter();
-        Check(!Has("Stop installing Halo 3?") && engine.Busy && Has("INSTALLING... 87%"), "Enter keeps going");
+        Check(!Has("Stop installing Halo 3?") && engine.Busy && Has("INSTALLING... 65%"), "Enter keeps going");
+        Press("Cancel");
+        Press("Stop");
+        WaitFor(() => !engine.Busy && Has("HALO 3 Selected") && Has("DISC 2 Selected") && Has("HALO 3   +   ODST") &&
+            ButtonFor("INSTALL") != null, "stopping goes back to the same discs");
+        Check(store.Current.Halo3.Install == null && store.Current.Odst.Install == null, "nothing was installed");
+        Press("INSTALL");
+        WaitFor(() => Has("INSTALLING... 65%"), "and can start again from there");
         window.Close();
         Refresh();
         Check(!closed && ButtonFor("Stop and exit") != null && engine.Busy, "closing the window asks first");
@@ -570,6 +609,33 @@ internal static partial class Tests
         }
         jobs.Exit = 0;
 
+        // A broken program is repaired, not tried again, and the broken copy is not kept as a version to return to.
+        foreach (string damage in new[] { "part", "entry", "start" })
+        {
+            var broken = store.Current.Halo3.Install!;
+            bool windows = OperatingSystem.IsWindows();
+            if (damage == "part") File.Delete(Path.Combine(broken.Directory, windows ? "bin/halo3.exe" : "usr/bin/halo3"));
+            if (damage == "entry") File.Delete(broken.Entry);
+            (jobs.Exit, jobs.ExitMessage) = (1, damage == "start" ? "Failed to start Halo 3 (Windows error 216)." : "");
+            if (damage == "start") engine.Store.Save(store.Current with { Offline = true });
+            Press("PLAY");
+            WaitFor(() => Has("Halo 3 is damaged"), "a broken program is recognized: " + damage);
+            Check(ButtonFor("Play again") == null && ButtonFor("Copy details") != null, "only what helps is offered");
+            if (damage == "part") Frame("damaged");
+            jobs.Pause = false;
+            Press(damage == "start" ? "Go online and repair" : "Repair");
+            WaitFor(() => !engine.Busy && ButtonFor("PLAY") != null && !Has("damaged"), "one press repairs it");
+            var repaired = store.Current.Halo3;
+            Check(repaired.Install!.Entry != broken.Entry && File.Exists(repaired.Install.Entry) && repaired.Previous == null &&
+                !File.Exists(broken.Entry) && !store.Current.Offline, "the repaired program replaces the broken one");
+        }
+        (jobs.Exit, jobs.ExitMessage) = (0, "");
+        store.Change(Title.Halo3, slot => slot with { Previous = slot.Install });
+        Press("Settings");
+        Check(!Has("Return to"), "a copy of the same version from an earlier repair is not offered");
+        Escape();
+        store.Change(Title.Halo3, slot => slot with { Previous = null });
+
         jobs.FailNext = true;
         Press("Settings");
         Press("Repair game files");
@@ -588,7 +654,7 @@ internal static partial class Tests
         Press("Settings");
         Press("Repair game files");
         Press("Repair");
-        WaitFor(() => Has("REPAIRING... 75%"), "repair is named");
+        WaitFor(() => Has("REPAIRING... 55%"), "repair is named");
         var before = store.Current.Halo3;
         window.Close();
         Refresh();

@@ -54,6 +54,22 @@ internal sealed partial class LauncherWindow
             ReportPage(game, game == null ? null : State[game].Install?.Version, details), "Report an issue")));
     }
 
+    // Playing again cannot help when the program is broken. Repairing it can.
+    private void GameDamaged(Title t, RunResult result)
+    {
+        var panel = Panel(t.Name + " is damaged", "Your saves and settings are kept.");
+        panel.Children.Add(Row(State.Offline ? "Go online and repair" : "Repair", () =>
+        {
+            Dismiss();
+            if (Installed is not { } game || selected != t) return;
+            if (State.Offline) ToggleOffline();
+            if (engine.Reclaim(t) == null) DiscMissing(t);
+            else StartSingle(new(t, Operation.Repair));
+        }, true));
+        panel.Children.Add(CopyDetails($"{t.Name} is damaged\n{result.Message}\nExit code {result.ExitCode}"));
+        ShowModal(panel);
+    }
+
     private void GameClosed(Title t, RunResult result)
     {
         string data = engine.Profiles[t].Paths.Data;

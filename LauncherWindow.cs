@@ -384,6 +384,7 @@ internal sealed partial class LauncherWindow : Window
         checks?.Cancel();
         ProfileHealth? blocked = null;
         RunResult? crashed = null;
+        bool damaged = false;
         string? warning = null;
         ProgressBar? shaders = null;
         bool finished = false;
@@ -412,10 +413,21 @@ internal sealed partial class LauncherWindow : Window
             Hide();
             var result = await engine.Play(selected, Progress);
             if (result.ExitCode == 78) SetupRequired();
-            else if (result.ExitCode != 0) crashed = result;
+            else if (result.ExitCode != 0)
+            {
+                crashed = result;
+                var (t, game) = (selected, Installed!);
+                damaged = game.Managed && (result.Message.StartsWith("Failed to start", StringComparison.Ordinal) ||
+                    await Task.Run(() => InstallTransaction.Damaged(t, game)));
+            }
             else warning = engine.Recovery.Warning;
         }
         catch (ProfileAttentionException e) { blocked = e.Health; }
+        catch (FileNotFoundException e) when (Installed is { Managed: true } game && !File.Exists(game.Entry))
+        {
+            crashed = new(1, e.Message);
+            damaged = true;
+        }
         finally
         {
             finished = true;
@@ -429,7 +441,8 @@ internal sealed partial class LauncherWindow : Window
         if (blocked != null) RecoveryPrompt(blocked, selected);
         else
         {
-            if (crashed != null) GameClosed(selected, crashed);
+            if (damaged) GameDamaged(selected, crashed!);
+            else if (crashed != null) GameClosed(selected, crashed);
             else if (warning != null) BackupWarning(warning);
             CheckProfileHealth();
         }
