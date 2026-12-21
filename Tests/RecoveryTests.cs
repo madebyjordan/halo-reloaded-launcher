@@ -167,6 +167,7 @@ internal static partial class Tests
         TestRecoveryJournal();
         TestLibraryRecovery();
         await FinishedMission();
+        await ReleasedNotes();
         ForgeMaps();
     }
 }
