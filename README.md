@@ -109,34 +109,35 @@ Select your name at the top left or choose **Menu → Profiles → Switch profil
 
 Halo Reloaded reads the previous per-game selections. A named profile takes precedence over the old default. If both games had different names, the last selected game's name wins and both remain in the picker. On a fresh library, a saved native preference or a single known player can supply the initial name. With several names and no preference, choose one in the picker.
 
-The launcher reads local profile names and IDs from the games' catalogs, ODST identity files and launcher preferences. It passes the selected gamertag to the native launchers. The games handle Halo 3 Online sign-in. No account credentials are read or copied by Halo Reloaded.
+The launcher reads local profile names and IDs from the games' catalogs, ODST identity files and launcher preferences. It passes the selected gamertag to the native launchers. The games handle Halo 3 Online sign-in. The launcher reads the saved Halo 3 Online sign-in for your profile to link your devices and keep your progress the same on each. When you link a new device, that device makes and saves its own. A sign-in is only ever sent to Halo 3 Online, and never goes into backups, exports or support details.
 
 If the two games show different online names, update both games and Halo Reloaded. Select your named player in **Menu → Profiles → Switch profile**. Open the game that already signs in correctly, confirm the online gamertag in the Guide, then close it and open the other game. The games can share a successful sign-in for that same name on the same server. Existing conflicting accounts are left alone. Use **Help → Trouble signing in?** if a different online name persists. Keep account files private.
 
 Managed ODST uses `%LOCALAPPDATA%\halo-profiles` on Windows or `$XDG_DATA_HOME/halo-profiles` on Linux. An explicit absolute `ODST_PROFILES` location takes precedence. If an earlier managed installation has progress for the selected player under `data/odst/profiles`, it stays in use for that player. Linking a portable copy preserves its own save location.
 
-## Copy a profile to another device
+## Use your account on another device
 
-![Profile settings and Sync Profiles](docs/menu-profiles.png)
+![Profiles page with two linked devices](docs/menu-profiles.png)
 
-Use **Menu → Profiles** on both devices. Each row shows a player, the local score when available, and the local creation date if known. Select a name to play as that person or **Edit** to manage their profile. A dash means there is no score record.
+Link a device once. After that your Halo 3 name, rank, stats, friends and campaign progress are the same on both, and you can play on either.
 
-1. Close both games. Connect both devices to the same private Wi-Fi or Ethernet network. Open a launcher with **Sync Profiles** on each device.
-2. On the device with your progress, choose **Get code** and select the profile to send. The six-character code expires after five minutes.
-3. On the new device, choose **Enter code**, type the code and select **Connect**. Compare the number shown on both screens. Only approve the transfer on the source device if the numbers match.
-4. Review the gamertag, gamerscore and progress. If you already have that profile on the new device, **Update gamerscore only** keeps your local saves, achievements and controls unchanged. To copy the full profile, choose **Import Halo 3 only** on a Mac. Windows and Linux can also offer ODST when the source has it. Import selects that profile and backs up existing progress before replacing matching files. Leave **Include control settings** off to keep the new device’s controls.
+1. On the device you already play on, open **Menu → Profiles** and choose **Get code**. The code works once, for five minutes.
+2. On the new device, open **Menu → Profiles**, choose **Enter code** and type it. The devices can be anywhere.
+3. Check that both show the same number and choose **Approve** on the first device.
 
-If matching files have different contents, **Keep local progress** cancels the import. **Back up and replace** saves the current copy before importing. If a local file changes after the preview, start a fresh import to compare it again.
+Your progress is kept on our server. The launcher picks up whatever is newer when you open it and before you play, and sends what changed when you quit the game. Finished missions and skulls are always combined. For appearance and controls, the later play wins. A backup is made before anything is replaced. Mid-mission checkpoints, Forge maps and ODST progress stay on each device.
+
+The first time you link a device, the progress of the account wins. If the new device already has a profile with that name, it is backed up and its finished missions and skulls are added. Other profiles are left alone.
+
+**Your devices** lists linked devices. A device can remove any that were linked after it. **If you lose every device that has the account, it cannot be recovered.**
+
+Playing never waits more than five seconds for the server. Without a connection the game starts with the progress on that device, and the next sync catches up. If you use one device, nothing changes and no progress is stored on the server.
 
 ### Account gamerscore
 
-The launcher shows the combined gamerscore for each gamertag, including points earned in games that are uninstalled or unavailable on this device. Select **Edit** for a breakdown by game. Each achievement counts once per game, even after repeated transfers. The number of achievements earned and completion percentage on a game’s page still come from that game’s local files.
+The launcher shows the combined gamerscore for each gamertag, including points earned in games that are uninstalled or unavailable on this device. Select **Edit** for a breakdown by game. Each achievement counts once per game, even after repeated imports. The number of achievements earned and completion percentage on a game’s page still come from that game’s local files.
 
-For an existing transfer, open the updated launcher on both devices and sync the profile again. Earlier versions only sent the receiving device’s supported games. The updated launcher reads older backups. Backups with gamerscore data require the updated launcher.
-
-Sync is a one-time copy of one profile. Repeat for another player or to bring newer progress back. It does not continuously merge saves. Online sign-in stays on each device. Sign in separately through the in-game Guide.
-
-Discovery uses IPv4 on the local network and the copy uses a direct TLS connection. The sending launcher listens on UDP and TCP port 49763 during pairing. Allow local network access on your private network if prompted. Guest networks can prevent devices from seeing each other. If discovery fails, use **Edit → Export profile** on the source, move the file privately, and choose **Enter code → Import profile** on the destination.
+Older `.haloprofile` files still import. Files with gamerscore data need a current launcher.
 
 ## Recover a profile
 
