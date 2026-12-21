@@ -166,5 +166,6 @@ internal static partial class Tests
         TestAccountRepair();
         TestRecoveryJournal();
         TestLibraryRecovery();
+        await FinishedMission();
     }
 }
