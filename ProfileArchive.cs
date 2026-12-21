@@ -277,10 +277,12 @@ internal sealed partial class ProfileRecovery
         Title? required = null)
     {
         if (reason == BackupReason.Manual) EnsureIdle();
-        bool safety = reason is BackupReason.BeforeRepair or BackupReason.BeforeRestore or
-            BackupReason.BeforeImport or BackupReason.BeforeUndo or BackupReason.BeforeSync or BackupReason.BeforeLink;
+        // A sync only replaces Halo 3 files.
+        bool sync = reason is BackupReason.BeforeSync or BackupReason.BeforeLink;
+        bool safety = sync || reason is BackupReason.BeforeRepair or BackupReason.BeforeRestore or
+            BackupReason.BeforeImport or BackupReason.BeforeUndo;
         if (!safety && reason != BackupReason.Manual && !State.AutomaticProfileBackups) return null;
-        var copies = Store.Titles.Select(t => ProfileCopy.Inspect(t, profiles[t], "Current copy",
+        var copies = Store.Titles.Where(t => !sync || t == Title.Halo3).Select(t => ProfileCopy.Inspect(t, profiles[t], "Current copy",
             State.Last(t, profiles.Name), false)).Where(copy => required == null || copy.Title == required || copy.Usable).ToArray();
         if (reason is BackupReason.GameUpdate or BackupReason.GameRepair or BackupReason.AfterPlay &&
             copies.All(x => !x.HasProgress && !x.Identity.Present && ProfileFiles.Controls(x.Player.Paths).Count == 0))
@@ -289,12 +291,14 @@ internal sealed partial class ProfileRecovery
         Directory.CreateDirectory(Backups);
         var previous = List(profiles.Name);
         var scores = Gamerscore.Read(Store, State, profiles);
-        if (reason == BackupReason.AfterPlay && previous.FirstOrDefault() is { } last &&
+        // A sync that keeps failing makes one backup, not one for every try.
+        if ((sync || reason == BackupReason.AfterPlay) && previous.FirstOrDefault(b => !sync || b.Header.Reason == reason) is { } last &&
             ProfileArchive.Unchanged(last, copies, scores, token)) return last;
         string path = Path.Combine(Backups, Prefix(profiles.Name) + Guid.NewGuid().ToString("N") + ".haloprofile");
         var backup = ProfileArchive.Write(path, profiles.Name, reason, copies, token, scores, safety);
         if (backup.Header.Automatic)
-            foreach (var stale in previous.Where(b => b.Header.Automatic).Skip(4))
+            // Those from syncs have no ODST in them, so they never push out the others.
+            foreach (var stale in previous.Where(b => b.Header.Automatic && b.Header.Reason == BackupReason.BeforeSync == sync).Skip(4))
                 Delete(stale);
         return backup;
     }

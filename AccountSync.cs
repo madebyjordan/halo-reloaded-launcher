@@ -223,13 +223,15 @@ internal sealed partial class GameLibrary
         Task<LinkNumber> Ask() => Accounts!.Join(code, PlatformName, hash, token);
         var link = await Ask();
         var player = await Task.Run(() => Recovery.CheckAccount(link.Name), token);
-        foreach (var old in AccountSignIn.All(Store, player))
+        var signIns = AccountSignIn.All(Store, player);
+        // Whether it still works or not.
+        if (signIns.Any(old => old.Xuid != link.Xuid)) throw new InvalidDataException(AccountSignIn.Taken(player));
+        foreach (var old in signIns)
         {
             try
             {
-                var account = await Persist(() => Accounts!.Devices(old.Token, token), token);
-                throw new InvalidDataException(account.Name.Equals(link.Name, StringComparison.OrdinalIgnoreCase)
-                    ? "This device is already linked." : AccountSignIn.Taken(player));
+                await Persist(() => Accounts!.Devices(old.Token, token), token);
+                throw new InvalidDataException("This device is already linked.");
             }
             // It was removed, so it can be linked again.
             catch (AccountException e) when (e.Status == HttpStatusCode.Unauthorized) { }
@@ -318,7 +320,7 @@ internal sealed partial class ProfileRecovery
             if (item.Read(player, mine.Count > 0)?.Files.Hash != mine.Hash)
                 throw new IOException("The profile changed during the sync.");
             if (ProfileFiles.Enumerate(Title.Halo3, player).Count > 0)
-                Backup(profiles, first ? BackupReason.BeforeLink : BackupReason.BeforeSync, token, Title.Halo3);
+                Backup(profiles, first ? BackupReason.BeforeLink : BackupReason.BeforeSync, token);
             return tx;
         }
         catch { tx.Dispose(); throw; }
@@ -390,7 +392,7 @@ internal sealed partial class ProfileRecovery
         var old = PlayerProfiles.Discover(Store, State with { Profile = signIn.Name });
         if (old.Name != signIn.Name && ProfileFiles.Enumerate(Title.Halo3, old.Halo3).Count > 0)
         {
-            Backup(old, BackupReason.BeforeLink, token, Title.Halo3);
+            Backup(old, BackupReason.BeforeLink, token);
             foreach (string name in new[] { SettingsItem.FileName, "profile/achievements.bin" })
             {
                 string source = ProfileFiles.Target(Title.Halo3, old.Halo3, name);

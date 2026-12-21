@@ -20,13 +20,22 @@ internal sealed partial class LauncherWindow
 
     private void SyncProfile() => Run(async () =>
     {
-        if (!await engine.Sync(lifetime.Token) || closing) return;
+        bool changed = await engine.Sync(lifetime.Token);
+        if (closing || operation == null && !launching && Unfinished() || !changed) return;
         records.Clear();
         profileHealth = null;
         if (operation == null && !launching && modal == null) Draw();
         ReadPlayers();
         CheckProfileHealth();
     });
+
+    // A sync that could neither finish nor be undone. Opening the library again finishes it, or asks the player.
+    private bool Unfinished()
+    {
+        if (!Recovery.Interrupted && !engine.Store.NeedsLibraryRecovery) return false;
+        if (!recoveryRequired) OpenLibrary(null, false);
+        return true;
+    }
 
     private void ReadDevices() => Run(async () =>
     {
@@ -226,10 +235,13 @@ internal sealed partial class LauncherWindow
                 Dismiss();
             }
             if (closing) return;
-            Draw();
-            ReadPlayers();
+            if (!Unfinished())
+            {
+                Draw();
+                ReadPlayers();
+            }
             ReadDevices();
-            if (failure != null) Message("Couldn’t link", failure);
+            if (failure != null && !recoveryRequired) Message("Couldn’t link", failure);
         });
     }
 }

@@ -189,6 +189,37 @@ internal static partial class Tests
         pc = new LauncherWindow(a.App);
         pc.Show();
         Until(pc, () => a.Look == 9 && Ready(pc, a), "the newest progress is there after opening the launcher");
+
+        // A sync that can be neither finished nor undone, because the library can't be written: on opening, then on Play.
+        string library = a.App.Store.LibraryFile;
+        void Newer(byte look)
+        {
+            b.Played(look, 0);
+            Task.Run(b.Sync).Wait();
+            File.Move(library, library + ".away");
+            Directory.CreateDirectory(library);
+        }
+        void Finish(byte look)
+        {
+            Until(pc, () => Find(pc, "Try again") != null, "the player is told");
+            Check(a.App.Recovery.Interrupted && Texts(pc).Contains("Unfinished profile recovery"), "that a recovery is unfinished");
+            Directory.Delete(library);
+            File.Move(library + ".away", library);
+            Press(pc, "Try again");
+            Until(pc, () => a.Look == look && Ready(pc, a), "and can finish it without a restart");
+        }
+        pc.Close();
+        Newer(10);
+        pc = new LauncherWindow(a.App);
+        pc.Show();
+        Finish(10);
+        Newer(11);
+        bool started = false;
+        a.Fixtures.Playing = () => started = true;
+        Press(pc, "PLAY");
+        Finish(11);
+        Check(!started, "no game started on half of it");
+
         Press(pc, "Menu");
         Press(pc, "Profiles");
         Until(pc, () => Find(pc, "Remove") != null, "the list again");

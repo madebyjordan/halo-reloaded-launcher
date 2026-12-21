@@ -439,6 +439,7 @@ internal sealed partial class LauncherWindow : Window
             else warning = engine.Recovery.Warning;
         }
         catch (ProfileAttentionException e) { blocked = e.Health; }
+        catch (IOException) when (Recovery.Interrupted) { }
         catch (FileNotFoundException e) when (Installed is { Managed: true } game && !File.Exists(game.Entry))
         {
             crashed = new(1, e.Message);
@@ -454,6 +455,7 @@ internal sealed partial class LauncherWindow : Window
             Draw();
             ReadPlayers();
         }
+        if (Unfinished()) return;
         if (blocked != null) RecoveryPrompt(blocked, selected);
         else
         {

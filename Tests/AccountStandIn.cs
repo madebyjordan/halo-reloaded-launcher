@@ -105,7 +105,7 @@ internal sealed class StandIn : HttpMessageHandler
                 if (link.TokenHash != null || Players.Any(p => p.TokenHash == hash || p.Devices.Any(d => d.TokenHash == hash))) return Refuse(HttpStatusCode.Conflict);
                 (link.TokenHash, link.Platform, link.Number) = (hash, Text("platform"), "0" + (41000 + ++codes));
             }
-            return Json(new { number = link.Number, name = link.Account.Name });
+            return Json(new { number = link.Number, name = link.Account.Name, xuid = link.Account.Xuid });
         }
 
         string? secret = request.Headers.Authorization is { Scheme: "Bearer" } bearer ? bearer.Parameter : null;

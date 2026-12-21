@@ -109,6 +109,7 @@ internal static partial class Tests
         LinkingFirstTime();
         SyncEitherWay();
         SyncInterrupted();
+        SyncBackups();
         await SyncLeavesAlone();
         await LinkingRefused();
         await LinkingTrouble();
@@ -471,6 +472,68 @@ internal static partial class Tests
         }
     }
 
+    // A file that can be read but not replaced.
+    private static IDisposable Hold(string file)
+    {
+        if (OperatingSystem.IsWindows()) return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return new LockedFolder(Path.GetDirectoryName(file)!);
+    }
+    private sealed class LockedFolder : IDisposable
+    {
+        private readonly string folder;
+        public LockedFolder(string folder) => Set(this.folder = folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        private static void Set(string folder, UnixFileMode mode)
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(folder, mode);
+        }
+        public void Dispose() => Set(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    private static void SyncBackups()
+    {
+        using var temp = new Temporary();
+        var (_, _, a, b) = Pair(temp, other: Target.Windows);
+        var recovery = b.App.Recovery;
+        int Count(BackupReason reason) => recovery.List(Pilot).Count(x => x.Header.Reason == reason);
+        SeedProfile(Title.Odst, b.App.Profiles.Odst, "odst");
+        for (int i = 0; i < 3; i++) recovery.Backup(b.App.Profiles, BackupReason.GameRepair);
+        byte look = 10;
+        foreach (var kind in new[] { BackupReason.BeforeSync, BackupReason.BeforeLink })
+        {
+            if (kind == BackupReason.BeforeLink) b.App.Store.Save(b.App.State with { Accounts = new() { [Pilot] = new(PilotXuid) } });
+            int before = Count(kind);
+            byte old = b.Look;
+            a.Played(++look, 0);
+            a.Sync();
+            using (Hold(b.SettingsFile))
+                for (int i = 0; i < 4; i++) Check(!b.Sync() && b.Look == old && !recovery.Interrupted, "settings that cannot be replaced stay");
+            Check(Count(kind) == before + 1, $"every try has the same backup: {Count(kind) - before}");
+            Check(b.Sync() && b.Look == look && Count(kind) == before + 1, "and so has the one that works");
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            a.Played(++look, 0);
+            a.Sync();
+            b.Sync();
+        }
+        Check(b.Look == look && Count(BackupReason.BeforeSync) == 5 && Count(BackupReason.GameRepair) == 3,
+            "backups of syncs never push out one with ODST in it");
+
+        // More saved content than one backup of both games could hold.
+        foreach (var (title, count) in new[] { (Title.Halo3, 40), (Title.Odst, 2020) })
+        {
+            string folder = Path.Combine(ProfileFiles.ContentRoot(title, b.App.Profiles[title]), "00000001", "many");
+            Directory.CreateDirectory(folder);
+            for (int i = 0; i < count; i++) File.WriteAllBytes(Path.Combine(folder, i.ToString()), [1]);
+        }
+        Fails<InvalidDataException>(() => recovery.Backup(b.App.Profiles, BackupReason.BeforeRepair), "too much for both games");
+        a.Played(++look, 0);
+        a.Sync();
+        Check(b.Sync() && b.Look == look && recovery.List(Pilot)[0].Header is { Reason: BackupReason.BeforeSync, Games: [{ Game: Game.Halo3 }] },
+            "progress still arrives");
+    }
+
     private static async Task SyncLeavesAlone()
     {
         using var temp = new Temporary();
@@ -681,9 +744,11 @@ internal static partial class Tests
             c.App.SelectProfile(Pilot);
             c.Played(5, 0);
             string token = AccountSignIn.NewToken();
-            server.Register(OtherXuid, "Renamed", token);
+            var other = server.Register(OtherXuid, "Renamed", token);
             SignedIn(c.App, OtherXuid, Pilot, token);
             await Stops<InvalidDataException>(c, a, "another account", "another account's sign-in");
+            server.Players.Remove(other);
+            await Stops<InvalidDataException>(c, a, "another account", "and one that no longer works");
             string file = Path.Combine(c.Player.Paths.Data, AccountSignIn.FileName(Pilot));
             File.WriteAllText(file, "cut sho");
             await Stops<IOException>(c, a, "another account", "an unreadable sign-in");

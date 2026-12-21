@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace HaloReloaded;
 
 internal sealed record LinkCode(string Code, int Seconds);
-internal sealed record LinkNumber(string Number, string Name);
+internal sealed record LinkNumber(string Number, string Name, string Xuid);
 internal sealed record LinkRequest(string Number, string Platform);
 // The server does not know the first machine's platform until that machine has asked for a code.
 internal sealed record Machine(string Id, string? Platform, bool You, bool CanRemove);
@@ -39,7 +39,11 @@ internal sealed class AccountServer(HttpMessageHandler? handler = null)
 
     public async Task<LinkNumber> Join(string code, string platform, string tokenHash, CancellationToken token)
     {
-        try { return await Post<LinkNumber>("/account/v1/link/join", null, new { code, platform, tokenHash }, token); }
+        try
+        {
+            var link = await Post<LinkNumber>("/account/v1/link/join", null, new { code, platform, tokenHash }, token);
+            return ProfileFiles.ValidId(link.Xuid) ? link : throw Unusable();
+        }
         catch (AccountException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.Conflict)
         {
             throw new AccountException(e.Status, "That code is wrong, used or expired. Get a new one on your other device.");
