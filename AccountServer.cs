@@ -97,8 +97,8 @@ internal sealed class AccountServer(HttpMessageHandler? handler = null)
     {
         using (reply)
         {
-            try { return await reply.Content.ReadFromJsonAsync<T>(Json, token) ?? throw Unusable(); }
-            catch (Exception e) when (e is JsonException or NotSupportedException) { throw Unusable(); }
+            try { return JsonSerializer.Deserialize<T>(await reply.Content.ReadAsByteArrayAsync(token), Json) ?? throw Unusable(); }
+            catch (JsonException) { throw Unusable(); }
         }
     }
 

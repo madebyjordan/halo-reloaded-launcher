@@ -25,6 +25,8 @@ internal sealed class ProfileTransaction : IDisposable
     private static string Undo(LibraryStore store) => Path.Combine(store.RecoveryFolder, "profile-undo.json");
     private static string Folder(LibraryStore store, Guid id) => Path.Combine(store.RecoveryFolder, "edit-" + id.ToString("N"));
     private static string Original(string folder, int index) => Path.Combine(folder, index + ".original");
+    // In a sync's folder until its files start to be replaced: until then nothing in it is needed.
+    private static string Unused(string folder) => Path.Combine(folder, "sync.tmp");
     private string Incoming(int index) => Path.Combine(folder, index + ".incoming");
     internal static bool Interrupted(LibraryStore store) => File.Exists(Pending(store));
     internal static bool HasUndo(LibraryStore store) => File.Exists(Undo(store));
@@ -45,7 +47,7 @@ internal sealed class ProfileTransaction : IDisposable
         File.Move(Pending(store), Path.Combine(store.RecoveryFolder, $"unresolved-{Guid.NewGuid():N}.json"));
     }
 
-    public ProfileTransaction(LibraryStore store)
+    public ProfileTransaction(LibraryStore store, bool sync = false)
     {
         this.store = store;
         if (store.NeedsLibraryRecovery || Interrupted(store)) throw new IOException("Finish the interrupted recovery first.");
@@ -54,6 +56,18 @@ internal sealed class ProfileTransaction : IDisposable
         Directory.CreateDirectory(folder);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(folder, UnixFileMode.UserRead |
             UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (sync) File.WriteAllBytes(Unused(folder), []);
+    }
+
+    internal static void ClearSync(LibraryStore store)
+    {
+        if (Interrupted(store) || !Directory.Exists(store.RecoveryFolder)) return;
+        try
+        {
+            foreach (string folder in Directory.GetDirectories(store.RecoveryFolder, "edit-*"))
+                if (File.Exists(Unused(folder))) Cleanup(folder);
+        }
+        catch (Exception e) when (ProfileFiles.FileProblem(e)) { }
     }
 
     public string Scratch() => Path.Combine(folder, (counter++) + ".scratch");
@@ -103,7 +117,7 @@ internal sealed class ProfileTransaction : IDisposable
             if (changes.Any(x => ProfileFiles.Paths.Equals(x.Target, target) && x.After == next)) return;
             throw new InvalidDataException("The two games have conflicting changes to a shared file. Restore one game at a time.");
         }
-        if (original != null) Copy(target, Original(folder, index), original);
+        if (original != null) Keep(target, index, original);
         Copy(source, Incoming(index), next);
         changes.Add(new(game.Id, player.Xuid, name, target, original, next));
     }
@@ -115,8 +129,15 @@ internal sealed class ProfileTransaction : IDisposable
         if (!File.Exists(target)) return;
         if (!targets.Add(target) || new FileInfo(target).Length > ProfileFiles.MaxFile) throw Changed();
         string original = ProfileFiles.Digest(target);
-        Copy(target, Original(folder, changes.Count), original);
+        Keep(target, changes.Count, original);
         changes.Add(new(title.Id, player.Xuid, name, target, original, null));
+    }
+
+    // With its date, which says when it was last played.
+    private void Keep(string target, int index, string expected)
+    {
+        Copy(target, Original(folder, index), expected);
+        File.SetLastWriteTimeUtc(Original(folder, index), File.GetLastWriteTimeUtc(target));
     }
 
     private static void Delete(string target, string? expected)
@@ -137,14 +158,17 @@ internal sealed class ProfileTransaction : IDisposable
         if (ProfileFiles.Digest(destination) != expected) throw new IOException("A save changed during recovery. Close both games and try again.");
     }
 
-    private static void Replace(string source, string target, string hash, string? expected)
+    private static string Partial(string target, Guid transaction) => $"{target}.{transaction:N}.tmp";
+
+    private static void Replace(Guid transaction, string source, string target, string hash, string? expected, bool date = false)
     {
         ProfileFiles.CheckPath(target, true);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        string temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temp = Partial(target, transaction);
         try
         {
             Copy(source, temp, hash);
+            if (date) File.SetLastWriteTimeUtc(temp, File.GetLastWriteTimeUtc(source));
             if (Existing(target) != expected) throw Changed();
             File.Move(temp, target, expected != null);
         }
@@ -155,7 +179,7 @@ internal sealed class ProfileTransaction : IDisposable
     private static IOException Changed() => new("A file has changed since the repair. Newer progress was left untouched. Review the available backups.");
 
     public void Commit(Func<Library> result, CancellationToken token, Action<int>? afterWrite = null,
-        string? affected = null, Game[]? titles = null, Gamerscore? scores = null)
+        string? affected = null, Game[]? titles = null, Gamerscore? scores = null, bool undo = true)
     {
         using var macLock = store.LockMacGame();
         var state = store.Current;
@@ -173,6 +197,7 @@ internal sealed class ProfileTransaction : IDisposable
         string json = JsonSerializer.Serialize(journal);
         if (Encoding.UTF8.GetByteCount(json) > JournalLimit)
             throw new InvalidDataException("Too many long file names for a safe recovery. Restore one game at a time.");
+        File.Delete(Unused(folder));
         LibraryStore.AtomicText(Pending(store), json);
         keep = true;
         try
@@ -187,19 +212,20 @@ internal sealed class ProfileTransaction : IDisposable
                     File.Move(change.Target, HeldPath(change, id));
                 }
                 else if (change.After == null) Delete(change.Target, change.Before);
-                else Replace(Incoming(i), change.Target, change.After, change.Before);
+                else Replace(id, Incoming(i), change.Target, change.After, change.Before);
                 afterWrite?.Invoke(i);
             }
             var next = result();
             store.Save(scores == null ? next : next.WithScore(player, scores));
-            File.Move(Pending(store), Undo(store), true);
+            if (undo) File.Move(Pending(store), Undo(store), true);
+            else File.Delete(Pending(store));
         }
         catch
         {
             RecoverLocked(store);
             throw;
         }
-        if (previous != null && previous.Id != id) Cleanup(Folder(store, previous.Id));
+        if (undo && previous != null && previous.Id != id) Cleanup(Folder(store, previous.Id));
         // A removed save leaves no empty folder for the game to find.
         foreach (var change in changes.Where(c => c.After == null && c.Name.Split('/').Length > 3))
         {
@@ -207,7 +233,7 @@ internal sealed class ProfileTransaction : IDisposable
             catch (Exception e) when (ProfileFiles.FileProblem(e)) { }
         }
         // Keep only the originals needed for a single undo.
-        Cleanup(folder, originals: false);
+        Cleanup(folder, originals: !undo);
     }
 
     private static Journal Read(LibraryStore store, string file)
@@ -255,7 +281,8 @@ internal sealed class ProfileTransaction : IDisposable
         VerifyRollback(store, record, true);
         backup();
         File.Move(Undo(store), Pending(store));
-        RecoverLocked(store);
+        // A choice made now, so the files count as new.
+        RecoverLocked(store, dates: false);
     }
 
     private static void VerifyRollback(LibraryStore store, Journal record, bool strict)
@@ -287,7 +314,7 @@ internal sealed class ProfileTransaction : IDisposable
         RecoverLocked(store);
     }
 
-    private static void RecoverLocked(LibraryStore store)
+    private static void RecoverLocked(LibraryStore store, bool dates = true)
     {
         if (!Interrupted(store)) return;
         var record = Read(store, Pending(store));
@@ -296,6 +323,7 @@ internal sealed class ProfileTransaction : IDisposable
         for (int i = record.Changes.Length - 1; i >= 0; i--)
         {
             var change = record.Changes[i];
+            if (File.Exists(Partial(change.Target, record.Id))) File.Delete(Partial(change.Target, record.Id));
             var current = Existing(change.Target);
             if (current == change.Before) continue;
             if (change.Held)
@@ -307,7 +335,7 @@ internal sealed class ProfileTransaction : IDisposable
             }
             if (current != change.After) throw Changed();
             if (change.Before == null) Delete(change.Target, change.After);
-            else Replace(Original(folder, i), change.Target, change.Before, change.After);
+            else Replace(record.Id, Original(folder, i), change.Target, change.Before, change.After, dates);
         }
         // Another player or the other game may have been used since this edit.
         // Roll back only this player's history for the affected games.
@@ -336,6 +364,7 @@ internal sealed class ProfileTransaction : IDisposable
                     (Path.GetExtension(file) is ".incoming" or ".scratch" || (originals && Path.GetExtension(file) == ".original")))
                     File.Delete(file);
             }
+            if (originals) File.Delete(Unused(folder));
             if (originals && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
         }
         catch (Exception e) when (ProfileFiles.FileProblem(e)) { /* Never remove unrelated files. */ }

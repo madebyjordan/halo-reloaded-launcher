@@ -125,7 +125,7 @@ Link a device once. After that your Halo 3 name, rank, stats, friends and campai
 2. On the new device, open **Menu → Profiles**, choose **Enter code** and type it. The devices can be anywhere.
 3. Check that both show the same number and choose **Approve** on the first device.
 
-Your progress is kept on our server. The launcher picks up whatever is newer when you open it and before you play, and sends what changed when you quit the game. Finished missions and skulls are always combined. For appearance and controls, the later play wins. A backup is made before anything is replaced. Mid-mission checkpoints, Forge maps and ODST progress stay on each device.
+Your progress is kept on our server. The launcher picks up whatever is newer when you open it and before you play, and sends what changed when you quit the game. Finished missions and skulls are always combined. For appearance and controls, the later play wins. A backup is made before anything is replaced, and the one from before linking is kept. Mid-mission checkpoints, Forge maps and ODST progress stay on each device.
 
 The first time you link a device, the progress of the account wins. If the new device already has a profile with that name, it is backed up and its finished missions and skulls are added. Other profiles are left alone.
 
@@ -222,12 +222,13 @@ dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-linked-updates
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-game-offers
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-profile-ui
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-sync
+dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-server path/to/server/server.js
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-recovery
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --screens out/screens
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-releases
 ```
 
-The default suite uses temporary fixtures and a test child process. Clear any custom `HALO3_DATA` or `ODST_DATA` environment variables before testing portable discovery. The headless suite drives the real controls with software rendering, including cancellation and player switching. `--check-ux` covers setup, cancelling, settings, game files, crashes and keyboard use. Give it a folder to save each screen, and a font name to see the layout without Conduit, for example `--check-ux out/ux Arial`. The profile suite checks recovery, backup rotation, interrupted writes, conflicting copies, portable imports and consent before replacing files. `--check-linked-updates` runs the isolated linked-game tests. `--check-game-offers` compares the current library with the live feeds without downloading any game or changing the library. The optional release check downloads and validates both platforms' packages sequentially and never executes a downloaded tool.
+The default suite uses temporary fixtures and a test child process. Clear any custom `HALO3_DATA` or `ODST_DATA` environment variables before testing portable discovery. The headless suite drives the real controls with software rendering, including cancellation and player switching. `--check-ux` covers setup, cancelling, settings, game files, crashes and keyboard use. Give it a folder to save each screen, and a font name to see the layout without Conduit, for example `--check-ux out/ux Arial`. The profile suite checks recovery, backup rotation, interrupted writes, conflicting copies, portable imports and consent before replacing files. `--check-server` links and syncs two temporary libraries through a local copy of the Halo 3 Online server, and needs Node.js. `--check-linked-updates` runs the isolated linked-game tests. `--check-game-offers` compares the current library with the live feeds without downloading any game or changing the library. The optional release check downloads and validates both platforms' packages sequentially and never executes a downloaded tool.
 
 The optional standalone handoff tests use local checkouts of the two games with the Halo Reloaded upgrade action. They use `halo-3-reloaded` (or `halo-3`) and `odst-reloaded` next to this repository by default. To specify other locations, use these commands with the actual paths.
 

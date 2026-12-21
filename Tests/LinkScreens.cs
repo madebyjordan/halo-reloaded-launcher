@@ -121,7 +121,7 @@ internal static partial class Tests
 
         Offer();
         Enter();
-        server.Most = 0;
+        server.Most = 1;
         Press(pc, "Approve");
         Until(pc, () => Texts(pc).Any(t => t.StartsWith("Too many devices.")) && Find(pc, "Approve") != null, "too many machines");
         Frame(pc, "too-many");
@@ -161,12 +161,18 @@ internal static partial class Tests
         Press(linux, "PLAY");
         Until(linux, () => seen != 0, "the game starts anyway");
         Check(clock.Elapsed.TotalSeconds is > 4 and < 7, "within 5 seconds");
+        Until(linux, () => linux.IsVisible && !b.App.Syncing.IsCompleted, "back in the launcher again");
+        bool gone = false;
+        linux.Closed += (_, _) => gone = true;
+        clock.Restart();
+        linux.Close();
+        Until(linux, () => gone, "the launcher closes anyway");
+        Check(clock.Elapsed.TotalSeconds < 7, "within 5 seconds too");
         server.Trouble = _ => Fault.None;
-        Until(linux, () => Ready(linux, b), "back in the launcher again");
 
         // A clean exit, then straight out of the launcher.
         a.Fixtures.Exit = 0;
-        a.Fixtures.Playing = () => a.Played(3, 0, (40, 1), (41, 1));
+        a.Fixtures.Playing = () => a.Played(3, 5, (40, 1), (41, 1));
         if (Find(pc, "Close") != null) Press(pc, "Close");
         Until(pc, () => Ready(pc, a), "ready to play");
         Press(pc, "PLAY");
@@ -177,10 +183,12 @@ internal static partial class Tests
         Until(pc, () => closed, "the launcher closes");
         Check(server.Count("PUT /sync/v1/settings") == 3, "after sending the last game");
 
-        // Remove it from the PC.
-        pc = new LauncherWindow(a.App, automatic: false);
+        // Opening the launcher catches up. Then remove the other machine.
+        b.Played(9, 0);
+        Task.Run(b.Sync).Wait(); // not on the windows' own thread
+        pc = new LauncherWindow(a.App);
         pc.Show();
-        Refresh(pc);
+        Until(pc, () => a.Look == 9 && Ready(pc, a), "the newest progress is there after opening the launcher");
         Press(pc, "Menu");
         Press(pc, "Profiles");
         Until(pc, () => Find(pc, "Remove") != null, "the list again");
@@ -190,7 +198,6 @@ internal static partial class Tests
         Press(pc, "Remove");
         Until(pc, () => player.Devices.Count == 0 && Texts(pc).All(t => t != "Linux PC"), "removed");
         pc.Close();
-        linux.Close();
         Dispatcher.UIThread.RunJobs();
         Check(a.Fixtures.Called.Concat(b.Fixtures.Called).All(c => c.Arguments[0] is "--play" || c.Program.Contains("game")), "no real game was started");
     }

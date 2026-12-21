@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 
 namespace HaloReloaded;
 
-internal enum BackupReason { Manual, AfterPlay, GameUpdate, BeforeRepair, BeforeRestore, BeforeImport, BeforeUndo, GameRepair, BeforeSync }
+internal enum BackupReason { Manual, AfterPlay, GameUpdate, BeforeRepair, BeforeRestore, BeforeImport, BeforeUndo, GameRepair, BeforeSync,
+    BeforeLink }
 
 internal sealed record SavedGame(Game Game, string Id, DateTimeOffset? Played, int? Earned, Dictionary<string, string> Controls);
 internal sealed record SavedFile(Game Game, string Name, long Size, string Sha256)
@@ -18,13 +19,14 @@ internal sealed record BackupHeader(int Format, string Name, DateTimeOffset Crea
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Gamerscore? Scores { get; init; }
-    [JsonIgnore] internal bool Automatic => Reason != BackupReason.Manual;
+    [JsonIgnore] internal bool Automatic => Reason is not (BackupReason.Manual or BackupReason.BeforeLink);
     [JsonIgnore] internal string Label => Reason switch
     {
         BackupReason.Manual => "Manual", BackupReason.GameUpdate => "Before game update",
         BackupReason.GameRepair => "Before game repair",
         BackupReason.BeforeImport => "Before import", BackupReason.BeforeRestore => "Before restore",
-        BackupReason.BeforeSync => "Before sync", BackupReason.BeforeUndo => "Before undo", BackupReason.BeforeRepair => "Before repair", _ => "After play"
+        BackupReason.BeforeSync => "Before sync", BackupReason.BeforeLink => "Before linking",
+        BackupReason.BeforeUndo => "Before undo", BackupReason.BeforeRepair => "Before repair", _ => "After play"
     };
 
 }
@@ -75,7 +77,8 @@ internal static class ProfileArchive
             throw new InvalidDataException("Choose a .haloprofile file.");
         path = Path.GetFullPath(path);
         ProfileFiles.CheckPath(path, true);
-        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        string temp = path + "." + Guid.NewGuid().ToString("N") +
+            (reason is BackupReason.BeforeSync or BackupReason.BeforeLink ? ".sync.tmp" : ".tmp");
         try
         {
             var games = new List<SavedGame>();
@@ -275,7 +278,7 @@ internal sealed partial class ProfileRecovery
     {
         if (reason == BackupReason.Manual) EnsureIdle();
         bool safety = reason is BackupReason.BeforeRepair or BackupReason.BeforeRestore or
-            BackupReason.BeforeImport or BackupReason.BeforeUndo or BackupReason.BeforeSync;
+            BackupReason.BeforeImport or BackupReason.BeforeUndo or BackupReason.BeforeSync or BackupReason.BeforeLink;
         if (!safety && reason != BackupReason.Manual && !State.AutomaticProfileBackups) return null;
         var copies = Store.Titles.Select(t => ProfileCopy.Inspect(t, profiles[t], "Current copy",
             State.Last(t, profiles.Name), false)).Where(copy => required == null || copy.Title == required || copy.Usable).ToArray();

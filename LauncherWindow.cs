@@ -92,7 +92,7 @@ internal sealed partial class LauncherWindow : Window
                 Hide();
                 Run(async () =>
                 {
-                    await Task.WhenAny(engine.Syncing, Task.Delay(TimeSpan.FromSeconds(20)));
+                    await Task.WhenAny(engine.Syncing, Task.Delay(SyncLimit));
                     lifetime.Cancel();
                     await engine.Syncing;
                     Close();

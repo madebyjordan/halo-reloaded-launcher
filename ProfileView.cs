@@ -84,6 +84,7 @@ internal sealed partial class LauncherWindow
         Draw();
         if (uninstall) { ConfirmUninstall(); return; }
         store.EnsureRecoveryCopy();
+        Recovery.ClearSync();
         ReadPlayers();
         CheckReleases(false);
         if (startup == "--update-failed")

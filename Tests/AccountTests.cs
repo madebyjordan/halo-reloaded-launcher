@@ -34,7 +34,7 @@ internal static partial class Tests
     }
 
     // One made-up machine: its own library, folders and launcher.
-    private sealed class Computer(Temporary temp, StandIn server, string name, Target platform = Target.Windows, bool ahead = false,
+    private sealed class Computer(Temporary temp, HttpMessageHandler server, string name, Target platform = Target.Windows, bool ahead = false,
         bool checkpoints = false)
     {
         public Fixtures Fixtures = new();
@@ -94,6 +94,8 @@ internal static partial class Tests
         LinkNumber? shown = null;
         var join = b.App.Join(code.Code, link => shown = link, limit.Token);
         var account = a.App.AwaitRequest(signIn, limit.Token).GetAwaiter().GetResult();
+        Check(SpinWait.SpinUntil(() => shown != null || join.IsCompleted, 10_000), "the new machine answers");
+        if (shown == null) join.GetAwaiter().GetResult();
         Check(shown?.Number == account.Request!.Number && shown.Name == account.Name, "both machines show the same number and account");
         a.App.Approve(signIn, account, limit.Token).GetAwaiter().GetResult();
         var (joined, secret) = join.GetAwaiter().GetResult();
@@ -107,7 +109,8 @@ internal static partial class Tests
         LinkingFirstTime();
         SyncEitherWay();
         SyncInterrupted();
-        SyncLeavesAlone();
+        await SyncLeavesAlone();
+        await LinkingRefused();
         await LinkingTrouble();
         CheckpointSync();
     }
@@ -215,7 +218,7 @@ internal static partial class Tests
             mac.Played(5, 0, (42, 4), (156, 8));
         });
         Check(d.Look == 1 && d.Earned(40) == 1 && d.Earned(42) == 4 && d.Earned(156) == 8, "the account wins and earned progress is added");
-        Check(d.App.Recovery.List(Pilot).Any(x => x.Header.Reason == BackupReason.BeforeSync) && d.App.Recovery.HasUndo, "the old copy is backed up");
+        Check(d.App.Recovery.List(Pilot).Any(x => x.Header.Reason == BackupReason.BeforeLink) && d.App.Recovery.HasUndo, "the old copy is backed up");
         Check(c.Sync() && c.Earned(42) == 4 && c.Look == 1 && !d.Sync(), "the added missions reach the first machine");
         d.App.SelectProfile("jmac");
         Check(d.Look == 9 && d.Earned(41) == 1 && d.Earned(40) == 0 && d.App.SignIn == null, "other profiles are not touched");
@@ -234,17 +237,6 @@ internal static partial class Tests
         Check(f.App.Profiles.Name == Pilot && f.Player.Xuid == PilotId && !f.App.Recovery.Inspect(f.App.Profiles).Halo3.Attention,
             "and keeps it after a restart");
 
-        // The same name on this machine belongs to somebody else.
-        using var fourth = new Temporary();
-        string theirs = "";
-        Fails<IOException>(() => Pair(fourth, before: mac =>
-        {
-            mac.App.SelectProfile(Pilot);
-            mac.Played(5, 0);
-            SignedIn(mac.App, OtherXuid, Pilot, AccountSignIn.NewToken());
-            theirs = Path.Combine(mac.Player.Paths.Data, AccountSignIn.FileName(Pilot));
-        }), "linking stops at another account's sign-in");
-        Check(File.ReadAllText(theirs).Contains(OtherXuid), "which is never replaced");
     }
 
     private static void SyncEitherWay()
@@ -284,13 +276,45 @@ internal static partial class Tests
             }
         // Undo is a choice made now, so it is the later play.
         using var last = new Temporary();
-        var (_, _, first, other) = Pair(last);
-        first.Played(6, 100, (40, 1), (44, 1));
+        var (_, _, first, other) = Pair(last, before: mac =>
+        {
+            mac.App.SelectProfile(Pilot);
+            mac.Played(5, 0, (44, 1));
+        });
+        string original = other.App.Recovery.List(Pilot).Single(x => x.Header.Reason == BackupReason.BeforeLink).Path;
+        for (byte look = 10; look < 17; look++)
+        {
+            first.Played(look, 0);
+            first.Sync();
+            Check(other.Sync() && other.Look == look, "an ordinary sync");
+        }
+        Check(File.Exists(original) && other.App.Recovery.List(Pilot).Count(x => x.Header.Automatic) == 5,
+            "the backup from before linking outlasts the automatic ones");
+        // An ordinary sync neither takes the place of the player's last recovery nor lets it overwrite newer progress.
+        Check(other.App.Recovery.HasUndo, "undo is still there");
+        Fails<IOException>(() => other.App.Recovery.UndoLast(other.App.Profiles, default), "but not over newer progress");
+        string achievements = ProfileFiles.Target(Title.Halo3, other.Player, "profile/achievements.bin");
+        Check(!File.Exists(achievements), "no achievements yet");
+        first.App.Recovery.Backup(first.App.Profiles, BackupReason.Manual);
+        var earlier = other.App.Recovery.Backup(other.App.Profiles, BackupReason.Manual)!;
+        other.Played(20, 0);
+        other.App.Recovery.Restore(earlier, false, Title.Halo3, false, default);
+        string undo = File.ReadAllText(Path.Combine(other.App.Store.RecoveryFolder, "profile-undo.json"));
+        first.Played(21, 0);
         first.Sync();
         other.Sync();
+        Check(File.ReadAllText(Path.Combine(other.App.Store.RecoveryFolder, "profile-undo.json")) == undo, "a restore can still be undone");
+
+        using var latest = new Temporary();
+        (_, _, first, other) = Pair(latest, before: mac =>
+        {
+            mac.App.SelectProfile(Pilot);
+            mac.Played(5, 0, (44, 1));
+        });
         other.App.Recovery.UndoLast(other.App.Profiles, default);
         other.App.RefreshProfiles();
-        Check(other.Look == 1 && other.Sync() && other.Look == 1 && other.Earned(44) == 1 && first.Sync() && first.Look == 1, "undoing a sync holds");
+        Check(other.Look == 5 && other.Sync() is var _ && other.Look == 5 && first.Sync() && first.Look == 5 && first.Earned(44) == 1,
+            "undoing the first link holds: it is the later play");
     }
 
     private static void SyncInterrupted()
@@ -329,15 +353,75 @@ internal static partial class Tests
             a.Played(6, 300, (43, 1));
             a.Sync();
             noted = File.ReadAllText(b.App.Store.LibraryFile);
+            var played = File.GetLastWriteTimeUtc(b.SettingsFile);
+            // Like a first link, so that its record is kept and can stand in for one that was cut short.
+            b.App.Store.Save(b.App.State with { Accounts = new() { [Pilot] = new(PilotXuid) } });
             b.Sync();
             File.WriteAllText(b.App.Store.LibraryFile, noted);
+            string cut = b.SettingsFile + "." + Directory.GetDirectories(b.App.Store.RecoveryFolder, "edit-*").Single()[^32..] + ".tmp";
+            File.WriteAllText(cut, "half");
             File.Move(Path.Combine(b.App.Store.RecoveryFolder, "profile-undo.json"), Path.Combine(b.App.Store.RecoveryFolder, "profile-pending.json"));
             b.Open();
             int calls = server.Calls.Count;
             Check(b.App.Recovery.Interrupted && !b.Sync() && server.Calls.Count == calls, "no sync during an unfinished replacement");
             b.App.Recovery.RecoverInterrupted();
-            Check(b.Look == 4, "which is rolled back as before");
+            Check(b.Look == 4 && File.GetLastWriteTimeUtc(b.SettingsFile) == played && !File.Exists(cut), "which is rolled back, dates and all");
             Check(b.Sync() && b.Look == 6 && b.Earned(43) == 1 && !a.Sync() && a.Look == 6, "then finished");
+        }
+
+        using (var temp = new Temporary())
+        {
+            // An older file that was rolled back is still the older one.
+            var (_, _, a, b) = Pair(temp);
+            string noted = File.ReadAllText(b.App.Store.LibraryFile);
+            b.Played(5, 900, (42, 1));
+            a.Played(6, 300, (41, 1));
+            a.Sync();
+            b.App.Store.Save(b.App.State with { Accounts = new() { [Pilot] = new(PilotXuid) } });
+            b.Sync();
+            File.WriteAllText(b.App.Store.LibraryFile, noted);
+            File.Move(Path.Combine(b.App.Store.RecoveryFolder, "profile-undo.json"), Path.Combine(b.App.Store.RecoveryFolder, "profile-pending.json"));
+            b.Open();
+            b.App.Recovery.RecoverInterrupted();
+            Check(b.Look == 5, "rolled back");
+            b.Sync();
+            a.Sync();
+            Check(a.Look == 6 && b.Look == 6 && a.Earned(42) == 1, "the later play still wins");
+        }
+
+        using (var temp = new Temporary())
+        {
+            // Killed while getting ready: the next start clears what the sync made, and nothing else.
+            var (_, _, _, b) = Pair(temp);
+            var recovery = b.App.Recovery;
+            string folder = b.App.Store.RecoveryFolder, data = b.Player.Paths.Data;
+            var before = Directory.GetFileSystemEntries(b.Home, "*", SearchOption.AllDirectories).ToHashSet();
+            new ProfileTransaction(b.App.Store, sync: true).Text(Title.Halo3, b.Player, "catalog", "never used");
+            Fixtures.Write(recovery.Backups, "x.haloprofile.0.sync.tmp");
+            Fixtures.Write(data, AccountSignIn.FileName(Pilot) + ".0.sync.tmp");
+            Fixtures.Write(b.App.Store.SharedAccounts, AccountSignIn.FileName(Pilot) + ".0.sync.tmp");
+            before.UnionWith([recovery.Backups, Path.Combine(recovery.Backups, "x.haloprofile.0.tmp")]);
+            Fixtures.Write(recovery.Backups, "x.haloprofile.0.tmp");
+            var others = new ProfileTransaction(b.App.Store);
+            others.Text(Title.Halo3, b.Player, "catalog", "a repair's");
+            string repair = Directory.GetDirectories(folder, "edit-*").Single(d => !before.Contains(d) && !File.Exists(Path.Combine(d, "sync.tmp")));
+            b.Open();
+            b.App.Recovery.ClearSync();
+            Check(File.Exists(Path.Combine(repair, "0.scratch")), "another job's files are kept");
+            Directory.Delete(repair, true);
+            Check(before.SetEquals(Directory.GetFileSystemEntries(b.Home, "*", SearchOption.AllDirectories)), "a killed sync leaves nothing behind");
+        }
+
+        foreach (var fault in new[] { Fault.Odd, Fault.Broken })
+        {
+            using var temp = new Temporary();
+            var (server, _, a, b) = Pair(temp);
+            a.Played(4, 0);
+            server.Trouble = _ => fault;
+            Check(!a.Sync() && !a.Sync(), "an answer nobody expected goes no further");
+            server.Trouble = _ => Fault.None;
+            a.Sync();
+            Check(b.Sync() && b.Look == 4, "nor does it stop the next sync");
         }
 
         using (var temp = new Temporary())
@@ -387,7 +471,7 @@ internal static partial class Tests
         }
     }
 
-    private static void SyncLeavesAlone()
+    private static async Task SyncLeavesAlone()
     {
         using var temp = new Temporary();
         var (server, player, a, b) = Pair(temp);
@@ -414,7 +498,28 @@ internal static partial class Tests
         Check(!b.Sync() && !Directory.Exists(data), "a missing folder is not filled or marked finished");
         Directory.Move(away, data);
         File.Delete(b.SettingsFile);
-        Check(b.Sync() && b.Look == 1 && server.Count("PUT /sync/v1/settings") == puts, "a missing file comes back from the account");
+        Check(!b.Sync() && !File.Exists(b.SettingsFile) && b.App.Recovery.Inspect(b.App.Profiles).Halo3.Status == ProfileStatus.Missing,
+            "nor a missing file: the player is still told that progress is missing");
+        b.App.Recovery.KeepRemaining(b.App.Profiles, b.App.Recovery.Inspect(b.App.Profiles).Halo3, default);
+        Check(b.Sync() && b.Look == 1 && server.Count("PUT /sync/v1/settings") == puts, "once they go on without it, it comes back from the account");
+        // Damaged achievements.
+        string record = ProfileFiles.Target(Title.Halo3, b.Player, "profile/achievements.bin");
+        b.App.Recovery.Backup(b.App.Profiles, BackupReason.AfterPlay);
+        var backups = b.App.Recovery.List(Pilot).Select(x => x.Path).ToArray();
+        File.WriteAllText(record, "damaged");
+        for (byte look = 40; look < 46; look++)
+        {
+            a.Played(look, 0);
+            a.Sync();
+            Check(!b.Sync() && b.Look == 1, "a damaged profile is not synced");
+        }
+        Check(b.App.Recovery.List(Pilot).Select(x => x.Path).SequenceEqual(backups), "and its good backups stay");
+        await Throws<ProfileAttentionException>(() => b.App.GetCode(b.App.SignIn!, default), "nor used to link another machine");
+        File.Delete(record);
+        a.Played(1, 0, (40, 1));
+        a.Sync();
+        b.Sync();
+        version = server.Version(player);
         if (OperatingSystem.IsWindows())
             using (new FileStream(b.SettingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 Check(!b.Sync() && server.Version(player) == version, "a file in use is left for the next sync");
@@ -451,8 +556,11 @@ internal static partial class Tests
         async Task<(Account Account, Task<(Account Account, string Secret)> Join)> Ask(Computer on)
         {
             var next = await a.App.GetCode(signIn, token);
-            var join = on.App.Join(next.Code, _ => { }, token);
-            return (await a.App.AwaitRequest(signIn, token), join);
+            var shown = new TaskCompletionSource();
+            var join = on.App.Join(next.Code, _ => shown.SetResult(), token);
+            var asked = await a.App.AwaitRequest(signIn, token);
+            await Task.WhenAny(shown.Task, join);
+            return (asked, join);
         }
         var (first, cancelled) = await Ask(b);
         var c = new Computer(temp, server, "C", Target.Linux).Open();
@@ -537,6 +645,83 @@ internal static partial class Tests
         await Throws<InvalidDataException>(() => odd, "a name the launcher cannot use stops before anyone approves");
     }
 
+    // All found out before the new machine shows a number, so nobody approves a link that then fails.
+    private static async Task LinkingRefused()
+    {
+        async Task Stops<T>(Computer on, Computer from, string words, string why) where T : Exception
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var before = Directory.GetFiles(on.Home, "*", SearchOption.AllDirectories).ToDictionary(f => f, ProfileFiles.Digest);
+            var code = await from.App.GetCode(from.App.SignIn!, limit.Token);
+            bool shown = false;
+            try { await on.App.Join(code.Code, _ => { shown = true; limit.Cancel(); }, limit.Token); }
+            catch (Exception e)
+            {
+                Check(!shown && e is T && e.Message.Contains(words), why + ": " + e.Message);
+                var after = Directory.GetFiles(on.Home, "*", SearchOption.AllDirectories);
+                Check(after.Length == before.Count && after.All(f => before.GetValueOrDefault(f) == ProfileFiles.Digest(f)), "and nothing here changes");
+                return;
+            }
+            throw new InvalidOperationException("Expected a refusal: " + why);
+        }
+        using (var temp = new Temporary())
+        {
+            var (server, player, a, b) = Pair(temp);
+            await Stops<InvalidDataException>(a, b, "already linked", "a machine that has the account");
+            Check(a.App.SignIn!.Token == PilotToken, "keeps its first sign-in");
+            // The same from the folder it shares with ODST.
+            string own = Path.Combine(a.Player.Paths.Data, AccountSignIn.FileName(Pilot));
+            a.App.SignIn.Save(a.App.Store, a.Player);
+            File.Delete(own);
+            await Stops<InvalidDataException>(a, b, "already linked", "a sign-in shared by the other game");
+            File.Copy(Path.Combine(a.App.Store.SharedAccounts, AccountSignIn.FileName(Pilot)), own);
+
+            // The same name here belongs to somebody else, or its sign-in cannot be read.
+            var c = new Computer(temp, server, "C", Target.Linux).Open();
+            c.App.SelectProfile(Pilot);
+            c.Played(5, 0);
+            string token = AccountSignIn.NewToken();
+            server.Register(OtherXuid, "Renamed", token);
+            SignedIn(c.App, OtherXuid, Pilot, token);
+            await Stops<InvalidDataException>(c, a, "another account", "another account's sign-in");
+            string file = Path.Combine(c.Player.Paths.Data, AccountSignIn.FileName(Pilot));
+            File.WriteAllText(file, "cut sho");
+            await Stops<IOException>(c, a, "another account", "an unreadable sign-in");
+            File.Delete(file);
+
+            // A profile that needs attention first.
+            string record = ProfileFiles.Target(Title.Halo3, c.Player, "profile/achievements.bin");
+            File.WriteAllText(record, "damaged");
+            await Stops<ProfileAttentionException>(c, a, "damaged", "a damaged profile");
+            File.Delete(record);
+            Check(player.Devices.Count == 1, "none of them uses up a device");
+            LinkDevices(a, c);
+            Check(player.Devices.Count == 2 && c.Look == 1, "then it links");
+        }
+        using (var temp = new Temporary())
+        {
+            // A saved map names its owner's local ID, which the account's spelling changes.
+            var (_, player, a, b) = Pair(temp, link: false);
+            b.App.SelectProfile("NIGHT owl");
+            Fixtures.Write(b.Player.Paths.Profiles, "catalog.txt", $"H3PROFILES 1\n{b.Player.Xuid} NIGHT owl\n");
+            b.Played(5, 0, (42, 4));
+            string map = Path.Combine(ProfileFiles.ContentRoot(Title.Halo3, b.Player), "00000001", "map", "sandbox.map");
+            Fixtures.Write(Path.GetDirectoryName(map)!, "sandbox.map", "a Forge map");
+            await Stops<InvalidDataException>(b, a, "can’t move", "saves under another spelling");
+            Check(File.Exists(map) && player.Devices.Count == 0 && b.App.Profiles.Name == "NIGHT owl", "the map stays where the game finds it");
+        }
+        using (var temp = new Temporary())
+        {
+            // The account's settings are from a newer game than this launcher knows.
+            var (server, player, a, b) = Pair(temp);
+            var unknown = new SyncFiles { [SettingsItem.FileName] = Settings(8, version: 16) }.Zip();
+            player.Saves["settings"] = (server.Version(player) + 1, server.Time, unknown);
+            var c = new Computer(temp, server, "C", Target.Linux).Open();
+            LinkDevices(a, c);
+            Check(!File.Exists(c.SettingsFile) && !c.Sync() && player.Saves["settings"].Data == unknown, "a new machine leaves them alone too");
+        }
+    }
+
     // Not switched on yet. See CheckpointItem.
     private static void CheckpointSync()
     {
@@ -575,7 +760,7 @@ internal static partial class Tests
             return File.Exists(file) ? File.ReadAllBytes(file)[0] : null;
         }
 
-        Fixtures.Write(Root(b), "map/sandbox.map", "a Forge map");
+        foreach (var machine in new[] { a, b }) Fixtures.Write(Root(machine), "map/sandbox.map", "a Forge map");
         Save(a, 1, 50, torn: true);
         Check(!a.Sync() && !player.Saves.ContainsKey("checkpoints"), "a save that was cut short is not sent");
         Save(a, 1, 50);
@@ -588,8 +773,6 @@ internal static partial class Tests
             !Directory.Exists(Path.Combine(Root(b), "campaign")) && !File.Exists(Path.Combine(Root(b), "campaign.header")) &&
             !b.Sync() && !a.Sync() && State(a) == null, "a finished one does not come back");
         Check(File.Exists(Path.Combine(Root(b), "map", "sandbox.map")) && !b.App.Recovery.Inspect(b.App.Profiles).Attention, "Forge maps stay");
-        b.App.Recovery.UndoLast(b.App.Profiles, default);
-        Check(State(b) == 1, "removing one can be undone");
         Save(b, 5, 0);
         b.Sync();
         Check(a.Sync() && State(a) == 5, "a newer one replaces it");
@@ -598,6 +781,7 @@ internal static partial class Tests
         Finish(a);
         a.Sync();
         Check(player.Saves["checkpoints"].Data.Length > 0, "nothing is finished when the rest of the profile is missing too");
+        a.App.Recovery.KeepRemaining(a.App.Profiles, a.App.Recovery.Inspect(a.App.Profiles).Halo3, default);
         server.Full = true;
         Save(b, 6, 0);
         b.Played(12, 0, (47, 1));

@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace HaloReloaded.Tests;
 
-internal enum Fault { None, Lost, ReplyLost, Hang, Unavailable }
+internal enum Fault { None, Lost, ReplyLost, Hang, Unavailable, Odd, Broken }
 
 // Follows the account calls of Halo 3 Online's server.js, without a network. It checks what the launchers send.
 internal sealed class StandIn : HttpMessageHandler
@@ -40,6 +40,7 @@ internal sealed class StandIn : HttpMessageHandler
     public bool Full;
     // Transfers of these items get 429.
     public string Slow = "";
+    // With the first.
     public int Most = 10;
     // The last code given out.
     public string Code = "";
@@ -67,6 +68,14 @@ internal sealed class StandIn : HttpMessageHandler
         lock (gate) Calls.Add(call);
         if (fault == Fault.Hang) await Task.Delay(Timeout.Infinite, token);
         if (fault == Fault.Lost) throw new HttpRequestException("Lost");
+        if (fault == Fault.Broken) throw new InvalidOperationException("Broken");
+        if (fault == Fault.Odd)
+        {
+            var page = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html></html>") };
+            page.Content.Headers.Remove("Content-Type");
+            page.Content.Headers.TryAddWithoutValidation("Content-Type", "text/html; charset=utf8");
+            return page;
+        }
         if (fault == Fault.Unavailable) return new(HttpStatusCode.ServiceUnavailable);
         if (request.Method != HttpMethod.Get && request.Content?.Headers.ContentLength == null) return new(HttpStatusCode.LengthRequired);
         byte[] body = request.Content == null ? [] : await request.Content.ReadAsByteArrayAsync(token);
@@ -93,7 +102,7 @@ internal sealed class StandIn : HttpMessageHandler
                 return ++wrong > 10 ? Refuse(HttpStatusCode.TooManyRequests) : Refuse(HttpStatusCode.NotFound);
             if (link.TokenHash != hash)
             {
-                if (link.TokenHash != null) return Refuse(HttpStatusCode.Conflict);
+                if (link.TokenHash != null || Players.Any(p => p.TokenHash == hash || p.Devices.Any(d => d.TokenHash == hash))) return Refuse(HttpStatusCode.Conflict);
                 (link.TokenHash, link.Platform, link.Number) = (hash, Text("platform"), "0" + (41000 + ++codes));
             }
             return Json(new { number = link.Number, name = link.Account.Name });
@@ -108,8 +117,8 @@ internal sealed class StandIn : HttpMessageHandler
         switch (call)
         {
             case "POST /account/v1/link/start":
-                if (!Known(Text("platform"))) return Refuse(HttpStatusCode.BadRequest);
-                if (mine == 0) player.Platform = Text("platform");
+                if (Text("platform") is { } kind && !Known(kind)) return Refuse(HttpStatusCode.BadRequest);
+                if (mine == 0) player.Platform = Text("platform") ?? player.Platform;
                 foreach (var old in links.Where(l => l.Value.By == by).ToArray()) links.Remove(old.Key);
                 string code = string.Concat(Enumerable.Range(0, 6).Select(i => Letters[(codes * 7 + i) % 32]));
                 codes++;
@@ -126,7 +135,7 @@ internal sealed class StandIn : HttpMessageHandler
                 bool approve = json.GetProperty("approve").GetBoolean();
                 var link = links.Values.FirstOrDefault(l => l.By == by && l.Number == Text("number") && l.Expires > Time);
                 if (link == null || link.Approved != null && link.Approved != approve) return Refuse(HttpStatusCode.NotFound);
-                if (link.Approved == null && approve && player.Devices.Count >= Most) return Refuse(HttpStatusCode.Conflict);
+                if (link.Approved == null && approve && machines.Count >= Most) return Refuse(HttpStatusCode.Conflict);
                 if (link.Approved == null && approve)
                     player.Devices.Add(new("d" + ++codes, link.Platform!, link.TokenHash!));
                 link.Approved = approve;

@@ -36,7 +36,8 @@ internal sealed partial class GameLibrary
                 SignIn is not { } signIn || signIn.Xuid != account.Xuid) return false;
             return await SyncAll(Profiles, signIn, false, cancel.Token);
         }
-        catch (Exception e) when (e is OperationCanceledException || ProfileFiles.FileProblem(e)) { return false; }
+        // Whatever it was, Play and the next sync go on without this one.
+        catch (Exception) { return false; }
         finally
         {
             if (syncing == cancel) syncing = null;
@@ -53,6 +54,8 @@ internal sealed partial class GameLibrary
     private async Task<bool> SyncAll(PlayerProfiles profiles, AccountSignIn signIn, bool share, CancellationToken token)
     {
         Recovery.EnsureIdle();
+        // A profile that needs the player's attention is left as it is, with its warning.
+        await Task.Run(() => Recovery.BeforePlay(profiles, Title.Halo3), token);
         if (State.Accounts[profiles.Name].Items.GetValueOrDefault("settings") is { Hash.Length: > 0 })
         {
             // Nothing on a drive that is not connected says anything about the profile.
@@ -128,7 +131,7 @@ internal sealed partial class GameLibrary
         if (copy == null || next.Hash != copy.Hash)
             version = await Accounts!.Upload(signIn.Token, item.Name, version, later ? mine.Age : theirs.Age, next.Zip(), token);
         bool replace = next.Hash != mine.Files.Hash;
-        if (replace) await Replace(profiles, item, mine.Files, next, token);
+        if (replace) await Replace(profiles, item, mine.Files, next, last == null, token);
         Remember(profiles.Name, item, version, next);
         return replace;
     }
@@ -140,15 +143,16 @@ internal sealed partial class GameLibrary
         Store.Save(State with { Accounts = new(State.Accounts) { [name] = account } });
     }
 
-    private async Task Replace(PlayerProfiles profiles, SyncItem item, SyncFiles mine, SyncFiles next, CancellationToken token)
+    private async Task Replace(PlayerProfiles profiles, SyncItem item, SyncFiles mine, SyncFiles next, bool first,
+        CancellationToken token)
     {
         // Nothing else may use the profile meanwhile. If something already does, the next sync does this.
         if (Interlocked.Exchange(ref busy, 1) != 0) throw new OperationCanceledException();
         try
         {
             if (profiles.Name != Profiles.Name) throw new OperationCanceledException();
-            using var change = await Task.Run(() => Recovery.PrepareSync(profiles, item, mine, next, token), token);
-            Recovery.CommitSync(change, profiles, token);
+            using var change = await Task.Run(() => Recovery.PrepareSync(profiles, item, mine, next, first, token), token);
+            Recovery.CommitSync(change, profiles, first, token);
             RefreshProfiles();
         }
         finally { Volatile.Write(ref busy, 0); }
@@ -156,10 +160,12 @@ internal sealed partial class GameLibrary
 
     // ---- linking
 
-    public Task<LinkCode> GetCode(AccountSignIn signIn, CancellationToken token)
+    public async Task<LinkCode> GetCode(AccountSignIn signIn, CancellationToken token)
     {
         Recovery.EnsureIdle();
-        return Accounts!.Start(signIn.Token, PlatformName, token);
+        var profiles = Profiles;
+        await Task.Run(() => Recovery.BeforePlay(profiles, Title.Halo3), token);
+        return await Accounts!.Start(signIn.Token, PlatformName, token);
     }
 
     // Repeats a call through a short loss of connection. The server gives the same answer to a repeated one.
@@ -216,7 +222,18 @@ internal sealed partial class GameLibrary
         string secret = AccountSignIn.NewToken(), hash = AccountSignIn.Hash(secret);
         Task<LinkNumber> Ask() => Accounts!.Join(code, PlatformName, hash, token);
         var link = await Ask();
-        Recovery.CheckAccount(link.Name);
+        var player = await Task.Run(() => Recovery.CheckAccount(link.Name), token);
+        foreach (var old in AccountSignIn.All(Store, player))
+        {
+            try
+            {
+                var account = await Persist(() => Accounts!.Devices(old.Token, token), token);
+                throw new InvalidDataException(account.Name.Equals(link.Name, StringComparison.OrdinalIgnoreCase)
+                    ? "This device is already linked." : AccountSignIn.Taken(player));
+            }
+            // It was removed, so it can be linked again.
+            catch (AccountException e) when (e.Status == HttpStatusCode.Unauthorized) { }
+        }
         show(link);
         for (int tries = 1; ; tries++)
         {
@@ -280,14 +297,13 @@ internal sealed partial class GameLibrary
 
 internal sealed partial class ProfileRecovery
 {
-    // Backs up what is here and gets the new files ready beside it.
-    internal ProfileTransaction PrepareSync(PlayerProfiles profiles, SyncItem item, SyncFiles mine, SyncFiles next, CancellationToken token)
+    // Gets the new files ready, then backs up what is here. first: the account's copy replaces one from before linking.
+    internal ProfileTransaction PrepareSync(PlayerProfiles profiles, SyncItem item, SyncFiles mine, SyncFiles next, bool first,
+        CancellationToken token)
     {
         EnsureIdle();
         var player = profiles.Halo3;
-        if (ProfileFiles.Enumerate(Title.Halo3, player).Count > 0)
-            Backup(profiles, BackupReason.BeforeSync, token, Title.Halo3);
-        var tx = new ProfileTransaction(Store);
+        var tx = new ProfileTransaction(Store, sync: true);
         try
         {
             Identity(tx, Title.Halo3, player);
@@ -301,23 +317,37 @@ internal sealed partial class ProfileRecovery
             foreach (string name in mine.Keys.Except(next.Keys)) tx.Remove(Title.Halo3, player, name);
             if (item.Read(player, mine.Count > 0)?.Files.Hash != mine.Hash)
                 throw new IOException("The profile changed during the sync.");
+            if (ProfileFiles.Enumerate(Title.Halo3, player).Count > 0)
+                Backup(profiles, first ? BackupReason.BeforeLink : BackupReason.BeforeSync, token, Title.Halo3);
             return tx;
         }
         catch { tx.Dispose(); throw; }
     }
 
-    internal void CommitSync(ProfileTransaction tx, PlayerProfiles profiles, CancellationToken token)
+    // Only the first link can be undone. An ordinary sync leaves the player's own last recovery there.
+    internal void CommitSync(ProfileTransaction tx, PlayerProfiles profiles, bool undo, CancellationToken token)
     {
         EnsureIdle();
-        Select(tx, profiles, token);
-    }
-
-    private void Select(ProfileTransaction tx, PlayerProfiles profiles, CancellationToken token)
-    {
         var played = new Dictionary<Game, DateTimeOffset?> { [Game.Halo3] = State.Last(Title.Halo3, profiles.Name)?.Played };
         tx.Commit(() => Reconnected(profiles.Name, new Dictionary<Title, GameProfile> { [Title.Halo3] = profiles.Halo3 }, played),
-            token, affected: profiles.Name, titles: [Game.Halo3]);
-        Warning = null;
+            token, affected: profiles.Name, titles: [Game.Halo3], undo: undo);
+    }
+
+    // What a sync left behind if the launcher was killed. Every name says that it was one.
+    internal void ClearSync()
+    {
+        if (Store.NeedsLibraryRecovery || Interrupted) return;
+        ProfileTransaction.ClearSync(Store);
+        foreach (var (folder, files) in new[] { (Backups, "*.haloprofile.*.sync.tmp"),
+            (Store.Paths(Title.Halo3).Data, "live_account.*.sync.tmp"), (Store.SharedAccounts, "live_account.*.sync.tmp") })
+        {
+            try
+            {
+                if (!Directory.Exists(folder)) continue;
+                foreach (string file in Directory.GetFiles(folder, files)) File.Delete(file);
+            }
+            catch (Exception e) when (ProfileFiles.FileProblem(e)) { }
+        }
     }
 
     // The account's exact spelling, because the local ID depends on it.
@@ -334,10 +364,19 @@ internal sealed partial class ProfileRecovery
     }
 
     // Finds a problem with the local profile before the other machine is asked to approve.
-    internal void CheckAccount(string name)
+    internal GameProfile CheckAccount(string name)
     {
-        using var tx = new ProfileTransaction(Store);
-        Identity(tx, Title.Halo3, Spelled(name).Halo3);
+        var player = Spelled(name).Halo3;
+        AccountSignIn.Check(Store, player);
+        var old = PlayerProfiles.Discover(Store, State with { Profile = name });
+        BeforePlay(old, Title.Halo3);
+        // Saved maps and checkpoints name their owner's local ID inside, so they cannot follow the account's spelling.
+        string content = ProfileFiles.ContentRoot(Title.Halo3, old.Halo3);
+        if (old.Name != name && Directory.Exists(content) && Directory.EnumerateFiles(content, "*", SearchOption.AllDirectories).Any())
+            throw new InvalidDataException($"Your saves as {old.Name} can’t move to {name}.");
+        using var tx = new ProfileTransaction(Store, sync: true);
+        Identity(tx, Title.Halo3, player);
+        return player;
     }
 
     internal void AddAccount(AccountSignIn signIn, CancellationToken token)
@@ -345,13 +384,13 @@ internal sealed partial class ProfileRecovery
         EnsureIdle();
         var profiles = Spelled(signIn.Name);
         var player = profiles.Halo3;
-        using var tx = new ProfileTransaction(Store);
+        using var tx = new ProfileTransaction(Store, sync: true);
         Identity(tx, Title.Halo3, player);
         // The same name in other capitals has another local ID. Its record moves to the account's before they are combined.
         var old = PlayerProfiles.Discover(Store, State with { Profile = signIn.Name });
         if (old.Name != signIn.Name && ProfileFiles.Enumerate(Title.Halo3, old.Halo3).Count > 0)
         {
-            Backup(old, BackupReason.BeforeSync, token, Title.Halo3);
+            Backup(old, BackupReason.BeforeLink, token, Title.Halo3);
             foreach (string name in new[] { SettingsItem.FileName, "profile/achievements.bin" })
             {
                 string source = ProfileFiles.Target(Title.Halo3, old.Halo3, name);
@@ -361,6 +400,6 @@ internal sealed partial class ProfileRecovery
             }
         }
         signIn.Save(Store, player);
-        Select(tx, profiles, token);
+        CommitSync(tx, profiles, true, token);
     }
 }

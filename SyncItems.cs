@@ -87,16 +87,16 @@ internal sealed class SettingsItem(TimeProvider? clock = null) : SyncItem("setti
 
     internal override SyncFiles? Combine(SyncFiles later, SyncFiles earlier)
     {
+        if (new[] { later, earlier }.Any(s => s.Count > 0 &&
+            (s.Count != 1 || !s.TryGetValue(FileName, out var data) || Block(data) < 0))) return null;
         if (later.Count == 0 || earlier.Count == 0) return later.Count == 0 ? earlier : later;
-        if (!later.TryGetValue(FileName, out var kept) || !earlier.TryGetValue(FileName, out var other) ||
-            later.Count != 1 || earlier.Count != 1) return null;
+        byte[] kept = later[FileName], other = earlier[FileName];
         int to = Block(kept), from = Block(other);
-        if (to < 0 || from < 0) return null;
-        var data = kept.ToArray();
+        var both = kept.ToArray();
         foreach (var (start, end) in Earned)
-            for (int i = start; i < end; i++) data[to + i] |= other[from + i];
-        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(16), ProfileFiles.Fnv(data.AsSpan(24)));
-        return new() { [FileName] = data };
+            for (int i = start; i < end; i++) both[to + i] |= other[from + i];
+        BinaryPrimitives.WriteUInt32LittleEndian(both.AsSpan(16), ProfileFiles.Fnv(both.AsSpan(24)));
+        return new() { [FileName] = both };
     }
 
     // Where the campaign record starts, or -1 for a version this launcher does not know.
