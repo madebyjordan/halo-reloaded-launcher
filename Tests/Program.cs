@@ -55,10 +55,11 @@ internal static partial class Tests
             else if (args is ["--check-ux", var shots]) CheckUx(Path.GetFullPath(shots));
             else if (args is ["--check-ux", var shotsFor, var face]) CheckUx(Path.GetFullPath(shotsFor), face);
             else if (args is ["--check-profile-ui"]) CheckRecoveryUi();
-            else if (args is ["--check-sync"]) { CheckGamerscore(); CheckProfileSync(); }
+            else if (args is ["--check-sync"]) { CheckGamerscore(); AccountTests().GetAwaiter().GetResult(); CheckLinking(); }
             else if (args is ["--check-gamerscore"]) CheckGamerscore();
+            else if (args is ["--check-accounts"]) AccountTests().GetAwaiter().GetResult();
             else if (args is ["--check-recovery"]) RecoveryTests().GetAwaiter().GetResult();
-            else if (args is ["--check-sync", var frames]) CheckProfileSync(Path.GetFullPath(frames));
+            else if (args is ["--check-sync", var frames]) CheckLinking(Path.GetFullPath(frames));
             else if (args is ["--check-releases"]) Published().GetAwaiter().GetResult();
             else if (args is ["--check-game-offers"]) GameOffers().GetAwaiter().GetResult();
             else if (args is ["--check-linked-updates"]) LinkedUpdates().GetAwaiter().GetResult();
@@ -79,6 +80,7 @@ internal static partial class Tests
                 ProfileSharing().GetAwaiter().GetResult();
                 LegacyProfiles().GetAwaiter().GetResult();
                 RecoveryTests().GetAwaiter().GetResult();
+                AccountTests().GetAwaiter().GetResult();
                 FolderRecovery().GetAwaiter().GetResult();
                 Lifecycle().GetAwaiter().GetResult();
                 GameBranches().GetAwaiter().GetResult();

@@ -39,6 +39,7 @@ internal sealed partial class LauncherWindow
         page = next;
         menuNotice = null;
         Draw();
+        if (next == Page.Profiles) ReadDevices();
     }
 
     private void CloseMenu() => OpenPage(page == Page.Players ? pickerReturn : Page.Library);

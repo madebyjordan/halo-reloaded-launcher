@@ -9,8 +9,6 @@ internal sealed partial class LauncherWindow
 {
     private const int SettingsPageSize = 3;
     private int firstSetting;
-    private string? syncCode;
-    private TextBlock? timeLeft;
 
     private void DrawProfileTools()
     {
@@ -46,19 +44,15 @@ internal sealed partial class LauncherWindow
         if (firstSetting + SettingsPageSize < profiles.Names.Length)
             canvas.At(TextButton("Next", () => { firstSetting += SettingsPageSize; Draw(); }, MenuBlue, 19), 1108, 411);
 
-        Heading("Sync Profiles", 433);
-        var description = Label(syncCode == null
-            ? "Copy a profile once between two devices\non the same local network."
-            : "Enter this code on your new device,\nthen confirm the matching number here.", 20, MenuBlue, width: 415);
-        description.MaxLines = 2;
-        canvas.At(description, 480, 505);
-        if (syncCode != null)
+        Heading("Your devices", 433);
+        if (linkCode != null)
         {
+            canvas.At(Label("Enter this code on your new device.", 20, MenuBlue, width: 415), 480, 517);
             foreach (var button in canvas.Children.OfType<Button>()) button.IsEnabled = false;
             canvas.At(new Border
             {
                 Width = 96, Height = 52, BorderThickness = new Thickness(2), BorderBrush = Ink("#62BDFD"),
-                Child = Label(syncCode, 20, "#62BDFD", align: TextAlignment.Center)
+                Child = Label(linkCode, 20, "#62BDFD", align: TextAlignment.Center)
             }, 907, 504);
             var stop = Surface(123, 50);
             stop.At(new Border
@@ -71,8 +65,9 @@ internal sealed partial class LauncherWindow
             canvas.At(Hit("Cancel", stop, () => operation?.Cancel()), 1023, 505);
             return;
         }
-        MenuButton("Get code", "Get code", 907, 505, 108, ChooseSyncProfile);
-        MenuButton("Enter code", "Enter code", 1023, 505, 123, EnterSyncCode, true);
+        DrawDevices();
+        MenuButton("Get code", "Get code", 907, 505, 108, GetCode);
+        MenuButton("Enter code", "Enter code", 1023, 505, 123, () => EnterCode(), true);
         canvas.At(TextButton("Switch profile", () => Safely(SwitchProfile), Accent, 18), 480, 601);
         canvas.At(TextButton("Create Profile", CreateProfile, Accent, 18), 612, 601);
         canvas.At(TextButton("Repair profile", () => Safely(SearchForProfiles), profileHealth?.Attention == true ? Highlight : Accent, 18), 744, 601);

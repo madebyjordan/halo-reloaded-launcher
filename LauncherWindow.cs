@@ -78,16 +78,29 @@ internal sealed partial class LauncherWindow : Window
                 Message(NotSaved, Explain(error));
                 return;
             }
-            if (engine.Busy || launching || operation != null)
+            if (engine.Busy && engine.Syncing.IsCompleted || launching || operation != null)
             {
                 e.Cancel = true;
                 if (launching) return;
                 if (profileJob || e.CloseReason == WindowCloseReason.OSShutdown) operation?.Cancel();
                 else ConfirmCancel(exit: true);
             }
+            else if (!engine.Syncing.IsCompleted && e.CloseReason != WindowCloseReason.OSShutdown)
+            {
+                // Send the last game's progress before leaving, so it is there on the next machine.
+                e.Cancel = true;
+                Hide();
+                Run(async () =>
+                {
+                    await Task.WhenAny(engine.Syncing, Task.Delay(TimeSpan.FromSeconds(20)));
+                    lifetime.Cancel();
+                    await engine.Syncing;
+                    Close();
+                });
+            }
             else if (!e.Cancel && !FinishLauncherUpdate()) e.Cancel = true;
         };
-        Closed += (_, _) => { closing = true; checks?.Cancel(); lifetime.Cancel(); ClearSyncPreview(); };
+        Closed += (_, _) => { closing = true; checks?.Cancel(); lifetime.Cancel(); };
         bool firstOpen = true;
         Opened += (_, _) =>
         {
@@ -410,6 +423,9 @@ internal sealed partial class LauncherWindow : Window
         });
         try
         {
+            Draw();
+            canvas.IsHitTestVisible = false;
+            await engine.Sync(lifetime.Token, SyncLimit);
             Hide();
             var result = await engine.Play(selected, Progress);
             if (result.ExitCode == 78) SetupRequired();
@@ -446,6 +462,7 @@ internal sealed partial class LauncherWindow : Window
             else if (warning != null) BackupWarning(warning);
             CheckProfileHealth();
         }
+        SyncProfile();
     }
 
     private void SetupRequired()

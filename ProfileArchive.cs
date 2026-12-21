@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace HaloReloaded;
 
-internal enum BackupReason { Manual, AfterPlay, GameUpdate, BeforeRepair, BeforeRestore, BeforeImport, BeforeUndo, GameRepair }
+internal enum BackupReason { Manual, AfterPlay, GameUpdate, BeforeRepair, BeforeRestore, BeforeImport, BeforeUndo, GameRepair, BeforeSync }
 
 internal sealed record SavedGame(Game Game, string Id, DateTimeOffset? Played, int? Earned, Dictionary<string, string> Controls);
 internal sealed record SavedFile(Game Game, string Name, long Size, string Sha256)
@@ -24,7 +24,7 @@ internal sealed record BackupHeader(int Format, string Name, DateTimeOffset Crea
         BackupReason.Manual => "Manual", BackupReason.GameUpdate => "Before game update",
         BackupReason.GameRepair => "Before game repair",
         BackupReason.BeforeImport => "Before import", BackupReason.BeforeRestore => "Before restore",
-        BackupReason.BeforeUndo => "Before undo", BackupReason.BeforeRepair => "Before repair", _ => "After play"
+        BackupReason.BeforeSync => "Before sync", BackupReason.BeforeUndo => "Before undo", BackupReason.BeforeRepair => "Before repair", _ => "After play"
     };
 
 }
@@ -275,7 +275,7 @@ internal sealed partial class ProfileRecovery
     {
         if (reason == BackupReason.Manual) EnsureIdle();
         bool safety = reason is BackupReason.BeforeRepair or BackupReason.BeforeRestore or
-            BackupReason.BeforeImport or BackupReason.BeforeUndo;
+            BackupReason.BeforeImport or BackupReason.BeforeUndo or BackupReason.BeforeSync;
         if (!safety && reason != BackupReason.Manual && !State.AutomaticProfileBackups) return null;
         var copies = Store.Titles.Select(t => ProfileCopy.Inspect(t, profiles[t], "Current copy",
             State.Last(t, profiles.Name), false)).Where(copy => required == null || copy.Title == required || copy.Usable).ToArray();

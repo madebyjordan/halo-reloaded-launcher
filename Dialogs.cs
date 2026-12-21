@@ -101,7 +101,6 @@ internal sealed partial class LauncherWindow
 
     private void Dismiss()
     {
-        ClearSyncPreview();
         launcherStatus = null;
         modalBack = null;
         modalTakesFiles = false;

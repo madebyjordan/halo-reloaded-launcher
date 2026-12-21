@@ -7,7 +7,8 @@ namespace HaloReloaded;
 // portable backup. No archive-supplied path is ever used as a write destination.
 internal sealed class ProfileTransaction : IDisposable
 {
-    private sealed record Change(Game Game, string Id, string Name, string Target, string? Before, string After,
+    // Before is null for a new file, and After for one that is removed.
+    private sealed record Change(Game Game, string Id, string Name, string Target, string? Before, string? After,
         bool Held = false);
     private sealed record Journal(Guid Id, string? Player, string[] Known, PlayerLocation[] History, Change[] Changes,
         string Affected, Game[] Titles, Gamerscore? PriorScore = null, Gamerscore? AppliedScore = null);
@@ -107,6 +108,24 @@ internal sealed class ProfileTransaction : IDisposable
         changes.Add(new(game.Id, player.Xuid, name, target, original, next));
     }
 
+    internal void Remove(Title title, GameProfile player, string name)
+    {
+        string target = ProfileFiles.Target(title, player, name);
+        ProfileFiles.CheckPath(target, true);
+        if (!File.Exists(target)) return;
+        if (!targets.Add(target) || new FileInfo(target).Length > ProfileFiles.MaxFile) throw Changed();
+        string original = ProfileFiles.Digest(target);
+        Copy(target, Original(folder, changes.Count), original);
+        changes.Add(new(title.Id, player.Xuid, name, target, original, null));
+    }
+
+    private static void Delete(string target, string? expected)
+    {
+        ProfileFiles.CheckPath(target, true);
+        if (Existing(target) != expected) throw Changed();
+        File.Delete(target);
+    }
+
     private static void Copy(string source, string destination, string expected)
     {
         using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -167,6 +186,7 @@ internal sealed class ProfileTransaction : IDisposable
                     if (Existing(change.Target) != change.Before) throw Changed();
                     File.Move(change.Target, HeldPath(change, id));
                 }
+                else if (change.After == null) Delete(change.Target, change.Before);
                 else Replace(Incoming(i), change.Target, change.After, change.Before);
                 afterWrite?.Invoke(i);
             }
@@ -180,6 +200,12 @@ internal sealed class ProfileTransaction : IDisposable
             throw;
         }
         if (previous != null && previous.Id != id) Cleanup(Folder(store, previous.Id));
+        // A removed save leaves no empty folder for the game to find.
+        foreach (var change in changes.Where(c => c.After == null && c.Name.Split('/').Length > 3))
+        {
+            try { Directory.Delete(Path.GetDirectoryName(change.Target)!); }
+            catch (Exception e) when (ProfileFiles.FileProblem(e)) { }
+        }
         // Keep only the originals needed for a single undo.
         Cleanup(folder, originals: false);
     }
@@ -202,7 +228,8 @@ internal sealed class ProfileTransaction : IDisposable
         {
             if (change == null || string.IsNullOrEmpty(change.Name) || string.IsNullOrEmpty(change.Target) ||
                 !journal.Titles.Contains(change.Game) || !ProfileFiles.ValidId(change.Id) ||
-                !ProfileFiles.Hash(change.After) || change.Before != null && !ProfileFiles.Hash(change.Before) ||
+                (change.Before ?? change.After) == null || change.After != null && !ProfileFiles.Hash(change.After) ||
+                change.Before != null && !ProfileFiles.Hash(change.Before) ||
                 change.Held && (!ProfileFiles.CanSetAside(change.Name) || change.Before != change.After) ||
                 !change.Held && change.Name.EndsWith(".corrupt", StringComparison.Ordinal))
                 throw new InvalidDataException("Invalid profile change record.");
@@ -279,7 +306,7 @@ internal sealed class ProfileTransaction : IDisposable
                 continue;
             }
             if (current != change.After) throw Changed();
-            if (change.Before == null) File.Delete(change.Target);
+            if (change.Before == null) Delete(change.Target, change.After);
             else Replace(Original(folder, i), change.Target, change.Before, change.After);
         }
         // Another player or the other game may have been used since this edit.

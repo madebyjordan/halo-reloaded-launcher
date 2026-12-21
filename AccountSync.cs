@@ -1,0 +1,366 @@
+using System.Net;
+
+namespace HaloReloaded;
+
+// One account on several machines: linking them, and keeping the profile the same on each.
+internal sealed partial class GameLibrary
+{
+    // Null for an isolated library, unless a test supplies its own.
+    internal AccountServer? Accounts { get; } = accounts ?? (store.Isolated ? null : new AccountServer());
+    internal SyncItem[] SyncItems { get; init; } = [new SettingsItem()];
+    internal string PlatformName => Store.IsMac ? "mac" : Store.Platform == Target.Linux ? "linux" : "windows";
+
+    private CancellationTokenSource? syncing;
+    // The sync that is running, or the last one. It never fails.
+    internal Task<bool> Syncing { get; private set; } = Task.FromResult(false);
+
+    internal AccountSignIn? SignIn => AccountSignIn.Find(Store, Profiles.Halo3);
+
+    // Brings the selected profile up to date, or leaves it as it is: a sync that cannot finish is made up for by the next.
+    // True when files here changed.
+    public Task<bool> Sync(CancellationToken token, TimeSpan? limit = null)
+    {
+        syncing?.Cancel();
+        syncing = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (limit != null) syncing.CancelAfter(limit.Value);
+        return Syncing = SyncAfter(Syncing, syncing);
+    }
+
+    private async Task<bool> SyncAfter(Task previous, CancellationTokenSource cancel)
+    {
+        await previous;
+        try
+        {
+            if (Accounts == null || State.Offline || Store.NeedsLibraryRecovery || Recovery.Interrupted ||
+                !State.Accounts.TryGetValue(Profiles.Name, out var account) ||
+                SignIn is not { } signIn || signIn.Xuid != account.Xuid) return false;
+            return await SyncAll(Profiles, signIn, false, cancel.Token);
+        }
+        catch (Exception e) when (e is OperationCanceledException || ProfileFiles.FileProblem(e)) { return false; }
+        finally
+        {
+            if (syncing == cancel) syncing = null;
+            cancel.Dispose();
+        }
+    }
+
+    private Task StopSync()
+    {
+        syncing?.Cancel();
+        return Syncing;
+    }
+
+    private async Task<bool> SyncAll(PlayerProfiles profiles, AccountSignIn signIn, bool share, CancellationToken token)
+    {
+        Recovery.EnsureIdle();
+        if (State.Accounts[profiles.Name].Items.GetValueOrDefault("settings") is { Hash.Length: > 0 })
+        {
+            // Nothing on a drive that is not connected says anything about the profile.
+            if (!Directory.Exists(profiles.Halo3.Paths.Data)) return false;
+            // A profile that lost its files starts again from the account, like a new machine.
+            if (!File.Exists(ProfileFiles.Target(Title.Halo3, profiles.Halo3, SettingsItem.FileName)))
+                KeepAccount(profiles.Name, signIn.Xuid, true);
+        }
+        bool replaced = false;
+        var server = await Accounts!.Items(signIn.Token, token);
+        foreach (var item in SyncItems)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    replaced |= await SyncOne(profiles, signIn, item, server.GetValueOrDefault(item.Name), share, token);
+                    break;
+                }
+                // Another machine got there first. Look again at what the account has now.
+                catch (AccountException e) when (e.Status is HttpStatusCode.Conflict or HttpStatusCode.NotFound && attempt < 3)
+                {
+                    server = await Accounts.Items(signIn.Token, token);
+                }
+                // The server won't take or give this one now. It stays as it is here until the next sync.
+                catch (AccountException e) when (e.Status is HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.InsufficientStorage
+                    or HttpStatusCode.TooManyRequests && !(share && item is SettingsItem))
+                {
+                    // Never sent before, so note that it still has to be.
+                    if (share && !server.ContainsKey(item.Name)) Remember(profiles.Name, item, 0, []);
+                    break;
+                }
+            }
+        }
+        return replaced;
+    }
+
+    // share: a machine that approves another sends what it has, even if it has not changed since.
+    private async Task<bool> SyncOne(PlayerProfiles profiles, AccountSignIn signIn, SyncItem item, ServerCopy? theirs,
+        bool share, CancellationToken token)
+    {
+        var last = State.Accounts[profiles.Name].Items.GetValueOrDefault(item.Name);
+        bool had = last is { Hash.Length: > 0 };
+        if (await Task.Run(() => item.Read(profiles.Halo3, had), token) is not { } mine) return false;
+        bool missing = mine.Files.Count == 0 && !mine.Gone;
+        bool changed = last != null && !missing && mine.Files.Hash != last.Hash;
+
+        // The account has no copy, so this machine's is left alone until it next changes.
+        if (theirs == null || last == null && theirs.Deleted)
+        {
+            long now = theirs?.Version ?? 0;
+            if (changed || share && !missing)
+                now = await Accounts!.Upload(signIn.Token, item.Name, now, mine.Age, mine.Files.Zip(), token);
+            else if (last != null) return false;
+            Remember(profiles.Name, item, now, mine.Files);
+            return false;
+        }
+
+        bool moved = last == null || theirs.Version != last.Version;
+        if (!changed && !moved && !(missing && had)) return false;
+        bool later = changed && (!moved || mine.Age < theirs.Age);
+        long version = theirs.Version;
+        var next = mine.Files;
+        SyncFiles? copy = null;
+        if (!later || item.Combines)
+        {
+            (version, var data) = await Accounts!.Download(signIn.Token, item.Name, token);
+            if (version != theirs.Version) throw new AccountException(HttpStatusCode.Conflict, "The account has just changed.");
+            copy = SyncFiles.Unzip(data);
+            if ((later ? item.Combine(mine.Files, copy) : item.Combine(copy, mine.Files)) is not { } combined) return false;
+            next = combined;
+        }
+        if (copy == null || next.Hash != copy.Hash)
+            version = await Accounts!.Upload(signIn.Token, item.Name, version, later ? mine.Age : theirs.Age, next.Zip(), token);
+        bool replace = next.Hash != mine.Files.Hash;
+        if (replace) await Replace(profiles, item, mine.Files, next, token);
+        Remember(profiles.Name, item, version, next);
+        return replace;
+    }
+
+    private void Remember(string name, SyncItem item, long version, SyncFiles files)
+    {
+        var account = State.Accounts[name];
+        account = account with { Items = new(account.Items) { [item.Name] = new(version, files.Hash) } };
+        Store.Save(State with { Accounts = new(State.Accounts) { [name] = account } });
+    }
+
+    private async Task Replace(PlayerProfiles profiles, SyncItem item, SyncFiles mine, SyncFiles next, CancellationToken token)
+    {
+        // Nothing else may use the profile meanwhile. If something already does, the next sync does this.
+        if (Interlocked.Exchange(ref busy, 1) != 0) throw new OperationCanceledException();
+        try
+        {
+            if (profiles.Name != Profiles.Name) throw new OperationCanceledException();
+            using var change = await Task.Run(() => Recovery.PrepareSync(profiles, item, mine, next, token), token);
+            Recovery.CommitSync(change, profiles, token);
+            RefreshProfiles();
+        }
+        finally { Volatile.Write(ref busy, 0); }
+    }
+
+    // ---- linking
+
+    public Task<LinkCode> GetCode(AccountSignIn signIn, CancellationToken token)
+    {
+        Recovery.EnsureIdle();
+        return Accounts!.Start(signIn.Token, PlatformName, token);
+    }
+
+    // Repeats a call through a short loss of connection. The server gives the same answer to a repeated one.
+    private async Task<T> Persist<T>(Func<Task<T>> call, CancellationToken token)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return await call(); }
+            catch (AccountException e) when (e.Temporary && attempt < 5) { await Task.Delay(Accounts!.Poll, token); }
+        }
+    }
+
+    public async Task<Account> AwaitRequest(AccountSignIn signIn, CancellationToken token)
+    {
+        while (true)
+        {
+            await Task.Delay(Accounts!.Poll, token);
+            var account = await Persist(() => Accounts.Devices(signIn.Token, token), token);
+            if (account.Request != null) return account;
+        }
+    }
+
+    // The new machine finds the account's progress waiting for it.
+    public async Task Approve(AccountSignIn signIn, Account account, CancellationToken token)
+    {
+        await StopSync();
+        KeepAccount(Profiles.Name, signIn.Xuid);
+        await Persist(() => SyncAll(Profiles, signIn, true, token), token);
+        try
+        {
+            await Persist(async () => { await Accounts!.Answer(signIn.Token, account.Request!.Number, true, token); return true; }, token);
+        }
+        // The server forgets requests when it restarts, but not a machine it added.
+        catch (AccountException e) when (e.Status == HttpStatusCode.NotFound)
+        {
+            var now = await Persist(() => Accounts!.Devices(signIn.Token, token), token);
+            if (now.Machines.Length <= account.Machines.Length)
+                throw new AccountException(e.Status, "The code expired. Get a new one and try again.");
+        }
+    }
+
+    public async Task Decline(AccountSignIn signIn, LinkRequest request)
+    {
+        // The code runs out by itself if this does not arrive.
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try { await Accounts!.Answer(signIn.Token, request.Number, false, limit.Token); }
+        catch (Exception e) when (e is IOException or OperationCanceledException) { }
+    }
+
+    // On the new machine. Returns the account once the other one approves.
+    public async Task<(Account Account, string Secret)> Join(string code, Action<LinkNumber> show, CancellationToken token)
+    {
+        Recovery.EnsureIdle();
+        string secret = AccountSignIn.NewToken(), hash = AccountSignIn.Hash(secret);
+        Task<LinkNumber> Ask() => Accounts!.Join(code, PlatformName, hash, token);
+        var link = await Ask();
+        Recovery.CheckAccount(link.Name);
+        show(link);
+        for (int tries = 1; ; tries++)
+        {
+            await Task.Delay(Accounts!.Poll, token);
+            try { return (await Accounts.Devices(secret, token), secret); }
+            catch (AccountException e) when (e.Status == HttpStatusCode.Unauthorized || e.Temporary) { }
+            // Not approved looks the same as cancelled. Joining again tells them apart.
+            if (tries % 5 != 0) continue;
+            try { await Ask(); }
+            catch (AccountException e) when (e.Temporary) { }
+            catch (AccountException e) when (e.Status == HttpStatusCode.NotFound)
+            {
+                try { return (await Persist(() => Accounts.Devices(secret, token), token), secret); }
+                catch (AccountException again) when (again.Status == HttpStatusCode.Unauthorized)
+                {
+                    throw new AccountException(e.Status, "The code expired or was cancelled on your other device.");
+                }
+            }
+        }
+    }
+
+    // Adds the account's profile and signs it in. Its progress follows with the first sync.
+    public async Task Add(Account account, string secret, CancellationToken token)
+    {
+        await StopSync();
+        if (Interlocked.Exchange(ref busy, 1) != 0) throw new InvalidOperationException("Another task is running.");
+        try
+        {
+            await Task.Run(() => Recovery.AddAccount(new(account.Xuid, account.Name, secret), token), token);
+            RefreshProfiles();
+        }
+        finally { Volatile.Write(ref busy, 0); }
+        KeepAccount(account.Name, account.Xuid, true);
+        await Sync(token);
+    }
+
+    // The account's machines, or null when this profile has no account here.
+    public async Task<Account?> Devices(CancellationToken token)
+    {
+        if (Accounts == null || State.Offline || SignIn is not { } signIn) return null;
+        string name = Profiles.Name;
+        var account = await Accounts.Devices(signIn.Token, token);
+        // Covers a machine that was linked just before its launcher closed.
+        if (account.Machines.Length > 1 && !Store.NeedsLibraryRecovery) KeepAccount(name, account.Xuid);
+        return account;
+    }
+
+    // Repeating it is harmless, so a lost reply is asked for again.
+    public async Task Remove(Machine machine, CancellationToken token)
+    {
+        if (SignIn is { } signIn)
+            await Persist(async () => { await Accounts!.Remove(signIn.Token, machine.Id, token); return true; }, token);
+    }
+
+    private void KeepAccount(string name, string xuid, bool fresh = false)
+    {
+        if (!fresh && State.Accounts.GetValueOrDefault(name)?.Xuid == xuid) return;
+        Store.Save(State with { Accounts = new(State.Accounts) { [name] = new(xuid) } });
+    }
+}
+
+internal sealed partial class ProfileRecovery
+{
+    // Backs up what is here and gets the new files ready beside it.
+    internal ProfileTransaction PrepareSync(PlayerProfiles profiles, SyncItem item, SyncFiles mine, SyncFiles next, CancellationToken token)
+    {
+        EnsureIdle();
+        var player = profiles.Halo3;
+        if (ProfileFiles.Enumerate(Title.Halo3, player).Count > 0)
+            Backup(profiles, BackupReason.BeforeSync, token, Title.Halo3);
+        var tx = new ProfileTransaction(Store);
+        try
+        {
+            Identity(tx, Title.Halo3, player);
+            foreach (var (name, data) in next)
+            {
+                string source = tx.Scratch();
+                File.WriteAllBytes(source, data);
+                ProfileFiles.Validate(Title.Halo3, player.Xuid, name, source);
+                tx.Add(Title.Halo3, player, name, source);
+            }
+            foreach (string name in mine.Keys.Except(next.Keys)) tx.Remove(Title.Halo3, player, name);
+            if (item.Read(player, mine.Count > 0)?.Files.Hash != mine.Hash)
+                throw new IOException("The profile changed during the sync.");
+            return tx;
+        }
+        catch { tx.Dispose(); throw; }
+    }
+
+    internal void CommitSync(ProfileTransaction tx, PlayerProfiles profiles, CancellationToken token)
+    {
+        EnsureIdle();
+        Select(tx, profiles, token);
+    }
+
+    private void Select(ProfileTransaction tx, PlayerProfiles profiles, CancellationToken token)
+    {
+        var played = new Dictionary<Game, DateTimeOffset?> { [Game.Halo3] = State.Last(Title.Halo3, profiles.Name)?.Played };
+        tx.Commit(() => Reconnected(profiles.Name, new Dictionary<Title, GameProfile> { [Title.Halo3] = profiles.Halo3 }, played),
+            token, affected: profiles.Name, titles: [Game.Halo3]);
+        Warning = null;
+    }
+
+    // The account's exact spelling, because the local ID depends on it.
+    private PlayerProfiles Spelled(string name)
+    {
+        if (!PlayerProfiles.ValidName(name) || name.Equals(PlayerProfiles.Default, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Halo Reloaded can’t use the name {name}.");
+        var found = PlayerProfiles.Discover(Store, State with { Profile = name });
+        return found with
+        {
+            Name = name, Halo3 = found.Halo3 with { Name = name, Xuid = PlayerProfiles.LocalId(name) },
+            Odst = found.Odst with { Name = name }
+        };
+    }
+
+    // Finds a problem with the local profile before the other machine is asked to approve.
+    internal void CheckAccount(string name)
+    {
+        using var tx = new ProfileTransaction(Store);
+        Identity(tx, Title.Halo3, Spelled(name).Halo3);
+    }
+
+    internal void AddAccount(AccountSignIn signIn, CancellationToken token)
+    {
+        EnsureIdle();
+        var profiles = Spelled(signIn.Name);
+        var player = profiles.Halo3;
+        using var tx = new ProfileTransaction(Store);
+        Identity(tx, Title.Halo3, player);
+        // The same name in other capitals has another local ID. Its record moves to the account's before they are combined.
+        var old = PlayerProfiles.Discover(Store, State with { Profile = signIn.Name });
+        if (old.Name != signIn.Name && ProfileFiles.Enumerate(Title.Halo3, old.Halo3).Count > 0)
+        {
+            Backup(old, BackupReason.BeforeSync, token, Title.Halo3);
+            foreach (string name in new[] { SettingsItem.FileName, "profile/achievements.bin" })
+            {
+                string source = ProfileFiles.Target(Title.Halo3, old.Halo3, name);
+                if (!File.Exists(source) || File.Exists(ProfileFiles.Target(Title.Halo3, player, name))) continue;
+                ProfileFiles.Validate(Title.Halo3, player.Xuid, name, source);
+                tx.Add(Title.Halo3, player, name, source);
+            }
+        }
+        signIn.Save(Store, player);
+        Select(tx, profiles, token);
+    }
+}

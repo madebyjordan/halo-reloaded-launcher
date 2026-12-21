@@ -157,7 +157,7 @@ internal static class ProfileFiles
         return data;
     }
 
-    private static uint Fnv(ReadOnlySpan<byte> bytes)
+    internal static uint Fnv(ReadOnlySpan<byte> bytes)
     {
         uint result = 2166136261;
         foreach (byte b in bytes) result = unchecked((result ^ b) * 16777619);

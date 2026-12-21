@@ -100,6 +100,7 @@ internal sealed partial class LauncherWindow
             else OfferExisting();
         }
         CheckProfileHealth();
+        SyncProfile();
     }
 
     private void CheckProfileHealth()
@@ -219,7 +220,7 @@ internal sealed partial class LauncherWindow
     }
 
     private void ProfileWork(string title, Action<ProfileRecovery, PlayerProfiles, CancellationToken> job,
-        Action finished, bool refresh = true, string? detail = null, Action<Exception>? failed = null, SyncFile? transfer = null)
+        Action finished, bool refresh = true, string? detail = null, Action<Exception>? failed = null)
     {
         if (operation != null || engine.Busy || profileJob) return;
         Run(async () =>
@@ -240,7 +241,6 @@ internal sealed partial class LauncherWindow
                 profileJob = false;
                 operation = null;
                 Dismiss();
-                transfer?.Dispose();
             }
             if (closing) return;
             if (Recovery.Interrupted || engine.Store.NeedsLibraryRecovery) { OpenLibrary(null, false); return; }

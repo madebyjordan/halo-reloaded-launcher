@@ -107,7 +107,7 @@ internal static partial class Tests
         Press("Go online");
         Click(65, 312);
         Check(ButtonFor("Edit Copper") != null && ButtonFor("Edit Player 1") != null &&
-            ButtonFor("Get code") != null && ButtonFor("Enter code") != null, "per-player actions and both sides of sync");
+            ButtonFor("Get code") != null && ButtonFor("Enter code") != null, "per-player actions and both sides of linking");
         Press("Edit Player 1");
         Press("Cancel");
         Check(engine.Profiles.Name == "Copper", "opening another profile never silently switches players");

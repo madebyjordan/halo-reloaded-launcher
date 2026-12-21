@@ -215,7 +215,7 @@ internal static partial class Tests
             first.State.Profile == PlayerProfiles.Default, "find a player on a newly connected drive before selection");
         Press("Close");
         Check(!first.Recovery.HasUndo && !Directory.Exists(library.SharedProfiles), "closing the picker changes no profiles");
-        Check(Has("Close Menu") && Has("Sync Profiles") && ButtonFor("Repair profile") != null,
+        Check(Has("Close Menu") && Has("Your devices") && ButtonFor("Repair profile") != null,
             "cancelling repair returns to the Profiles tab with recovery available");
         Press("Repair profile");
         WaitFor("Choose your profile");

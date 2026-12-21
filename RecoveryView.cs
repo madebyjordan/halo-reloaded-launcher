@@ -225,10 +225,8 @@ internal sealed partial class LauncherWindow
         ShowModal(panel);
     }
 
-    private void PreviewBackup(ProfileBackup backup, bool import, bool controls = false, SyncFile? transfer = null)
+    private void PreviewBackup(ProfileBackup backup, bool import, bool controls = false)
     {
-        // The same transfer owns successive previews when controls are toggled.
-        if (transfer != null) syncPreview = null;
         var header = backup.Header;
         var conflicts = backup.LocalFiles?.Where(pair => pair.Value != null &&
             !string.Equals(pair.Value, pair.Key.Sha256, StringComparison.OrdinalIgnoreCase))
@@ -253,10 +251,9 @@ internal sealed partial class LauncherWindow
             {
                 panel.Children.Add(Row("Update gamerscore only", () =>
                 {
-                    syncPreview = null;
                     ProfileWork("Updating gamerscore", (r, _, ct) => r.ImportGamerscore(backup, ct),
                         () => Message("Gamerscore updated", $"{header.Name} now has {State.Score(header.Name).Total}G. " +
-                            "Your local saves, settings and achievement files are unchanged."), transfer: transfer);
+                            "Your local saves, settings and achievement files are unchanged."));
                 }, true));
             }
         }
@@ -264,7 +261,7 @@ internal sealed partial class LauncherWindow
         if (available.Any(g => g.Controls.Count > 0))
         {
             panel.Children.Add(Row("Include control settings   ·   " + (controls ? "On" : "Off"),
-                () => PreviewBackup(backup, import, !controls, transfer)));
+                () => PreviewBackup(backup, import, !controls)));
             if (controls) panel.Children.Add(Info("These settings affect every player using the selected game."));
         }
         string verb = import ? "Import" : "Restore";
@@ -272,27 +269,24 @@ internal sealed partial class LauncherWindow
         {
             if (conflicts.Any(id => game == null || id == game.Id))
             {
-                syncPreview = null;
                 var names = string.Join(" and ", conflicts.Where(id => game == null || id == game.Id)
                     .Select(id => Games.For(id).Name));
                 var confirm = Panel("Local progress differs",
                     $"Importing {header.Name} will replace different {names} files on this device. " +
                     "Your local copy will be backed up first. Saves cannot be merged.");
                 confirm.Children.Add(Row("Keep local progress", Dismiss, true));
-                confirm.Children.Add(Row("Review import", () => PreviewBackup(backup, import, controls, transfer)));
+                confirm.Children.Add(Row("Review import", () => PreviewBackup(backup, import, controls)));
                 confirm.Children.Add(Row("Back up and replace", () => Apply(game)));
                 ShowModal(confirm);
-                syncPreview = transfer;
                 return;
             }
             Apply(game);
         }
         void Apply(Title? game)
         {
-            syncPreview = null;
             ProfileWork(import ? "Importing profile" : "Restoring profile",
                 (r, _, t) => r.Restore(backup, import, game, controls, t),
-                () => RecoveryComplete(import ? "Profile imported" : "Profile restored", game), transfer: transfer);
+                () => RecoveryComplete(import ? "Profile imported" : "Profile restored", game));
         }
 
         if (available.Length == 2)
@@ -304,10 +298,8 @@ internal sealed partial class LauncherWindow
         }
         if (!import)
             panel.Children.Add(Pair("Back to backups", BrowseBackups, "Delete backup", () => ConfirmDelete(backup)));
-        else if (transfer != null) panel.Children.Add(Row("Cancel", Dismiss));
         else panel.Children.Add(Row("Cancel", ProfileDialog));
         ShowModal(panel);
-        syncPreview = transfer;
     }
 
     private void ConfirmDelete(ProfileBackup backup)

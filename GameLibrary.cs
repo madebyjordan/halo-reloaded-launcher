@@ -6,7 +6,8 @@ internal enum Operation { Install, Update, Repair, Prepare, Maps }
 internal sealed record Job(Title Title, Operation Mode, string? Source = null, string? Mythic = null, Release? Target = null);
 internal sealed record Work(double Fraction, string Detail);
 
-internal sealed class GameLibrary(LibraryStore store, IPackages packages, IGameProcess processes)
+internal sealed partial class GameLibrary(LibraryStore store, IPackages packages, IGameProcess processes,
+    AccountServer? accounts = null)
 {
     private int busy;
     public LibraryStore Store { get; } = store;

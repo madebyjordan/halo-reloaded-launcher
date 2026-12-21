@@ -52,6 +52,12 @@ internal sealed record Slot(Installation? Install = null, bool Beta = false, lon
     [JsonIgnore] public string Branch => Beta ? "Beta" : "Stable";
     public string[] UpdateHistory { get; init; } = [];
 }
+internal sealed record SyncedItem(long Version, string Hash);
+internal sealed record SyncedAccount(string Xuid)
+{
+    public Dictionary<string, SyncedItem> Items { get; init; } = [];
+}
+
 internal sealed record Library(string Root, Game Selected = Game.Halo3, bool Offline = false)
 {
     public Slot Halo3 { get; init; } = new();
@@ -69,6 +75,8 @@ internal sealed record Library(string Root, Game Selected = Game.Halo3, bool Off
         else scores[name] = score;
         return this with { Scores = scores };
     }
+    // By profile name: accounts used on more than one machine, and what this machine last had of each.
+    public Dictionary<string, SyncedAccount> Accounts { get; init; } = [];
     public bool AutomaticLauncherUpdates { get; init; } = true;
     public bool AutomaticProfileBackups { get; init; } = true;
     public PlayerLocation[] Players { get; init; } = [];
@@ -178,6 +186,13 @@ internal sealed class LibraryStore
     private readonly bool isolated;
     internal bool Isolated => isolated;
     public string SharedProfiles => Path.Combine(UserData, "halo-profiles");
+    // The folder Halo 3 and ODST share their sign-ins in (shared_accounts_directory in the game's live.c).
+    // On a Mac it is not in Application Support, where the rest of the player's data is.
+    internal string SharedAccounts =>
+        isolated ? Path.Combine(UserData, "halo3online", "accounts") :
+        Environment.GetEnvironmentVariable("HALO_ONLINE_ACCOUNTS") is { Length: > 0 } folder ? Path.GetFullPath(folder) :
+        Path.Combine(OperatingSystem.IsWindows() ? Local : Xdg("XDG_DATA_HOME", Path.Combine(Home, ".local", "share")),
+            "halo3online", "accounts");
     private string ManagedOdstProfiles
     {
         get
@@ -296,6 +311,9 @@ internal sealed class LibraryStore
         // A damaged display cache must not block recovery of the actual profiles.
         if (value.Scores == null || value.Scores.Any(p => !PlayerProfiles.ValidName(p.Key) || p.Value?.Valid != true))
             value = value with { Scores = [] };
+        if (value.Accounts == null || value.Accounts.Any(a => !PlayerProfiles.ValidName(a.Key) || a.Value is not { Items: not null } ||
+            !ProfileFiles.ValidId(a.Value.Xuid) || a.Value.Items.Any(i => i.Value is not { Hash: not null })))
+            value = value with { Accounts = [] };
         return PlayerProfiles.Migrate(value);
     }
 
