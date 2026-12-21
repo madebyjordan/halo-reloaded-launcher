@@ -140,8 +140,9 @@ internal sealed partial class LauncherWindow
         var loading = modal;
         Run(async () =>
         {
-            var (report, backup, score) = await Task.Run(() => (Recovery.Inspect(player),
-                Recovery.List(player.Name).FirstOrDefault(), Gamerscore.Read(engine.Store, State, player)));
+            var (report, backup, score, signIn) = await Task.Run(() => (Recovery.Inspect(player),
+                Recovery.List(player.Name).FirstOrDefault(), Gamerscore.Read(engine.Store, State, player),
+                SignInRecord.Read(player.Halo3)));
             if (closing || modal != loading || player != engine.Profiles) return;
             profileHealth = report;
             Draw();
@@ -153,15 +154,16 @@ internal sealed partial class LauncherWindow
                 "   ·   " + backup.Header.Label, 19, "#B3C5D9", width: 532), 65, 31);
             panel.Children.Add(header);
             if (score.Total.HasValue) panel.Children.Add(Info($"Gamerscore   {score.Total}G   ·   {score.Breakdown}"));
-            foreach (var title in engine.Store.Titles)
+            void Status(string name, string label, bool attention)
             {
-                var status = report[title];
                 var row = Surface(600, 34);
-                row.At(Label(title.Name, 21, White), 0, 3);
-                row.At(Label(status.Label, 21, status.Attention ? AttentionColor : "#B3C5D9",
+                row.At(Label(name, 21, White), 0, 3);
+                row.At(Label(label, 21, attention ? AttentionColor : "#B3C5D9",
                     width: 420, align: TextAlignment.Right), 180, 3);
                 panel.Children.Add(row);
             }
+            foreach (var title in engine.Store.Titles) Status(title.Name, report[title].Label, report[title].Attention);
+            if (signIn != null) Status("Halo 3 Online", signIn.Label, !signIn.Ok);
             if (engine.Store.MirrorWarning != null) panel.Children.Add(Info(engine.Store.MirrorWarning));
             panel.Children.Add(Pair("Repair profile", SearchForProfiles, "Back up now", BackUpNow, true));
             panel.Children.Add(Pair("Restore previous backup", BrowseBackups, "Switch profile", SwitchProfile));
@@ -183,12 +185,26 @@ internal sealed partial class LauncherWindow
 
     private void SignInHelp()
     {
-        var panel = Panel("Trouble signing in?",
+        engine.RefreshProfiles();
+        var record = SignInRecord.Read(engine.Profiles.Halo3);
+        var panel = Panel("Trouble signing in?", record?.Explanation ??
             "Check the gamertag in the launcher first. If your progress is missing, repair your local profile before playing.\n\n" +
             "In Halo 3, press Home or the controller Guide button, choose Sign in to Halo 3 Online and pick your gamertag.\n\n" +
             "Backups contain local progress. Online sign-in is separate. The launcher never needs your password.");
-        panel.Children.Add(Row("Repair profile", SearchForProfiles, true));
-        panel.Children.Add(Row("Switch profile", SwitchProfile));
+        if (record == null)
+        {
+            panel.Children.Add(Row("Repair profile", SearchForProfiles, true));
+            panel.Children.Add(Row("Switch profile", SwitchProfile));
+        }
+        else
+        {
+            if (record.Status == "update" && !State.Offline)
+                panel.Children.Add(Row("Check for Halo 3 updates", () => { Dismiss(); CheckReleases(true, Games.Halo3); }, true));
+            else if (record.Status == "storage")
+                panel.Children.Add(Row("Open data folder", () => OpenGameFolder(engine.Profiles.Halo3.Paths.Data), true));
+            panel.Children.Add(Row("Switch profile", SwitchProfile, record.Status is "taken" or "invalid" or "mismatch"));
+            panel.Children.Add(CopyDetails());
+        }
         panel.Children.Add(Row("Check my profile", ProfileDialog));
         panel.Children.Add(Row("Return to library", ReturnToLibrary));
         ShowModal(panel);

@@ -23,6 +23,7 @@ internal sealed partial class LauncherWindow
             if (t == HaloReloaded.Title.Halo3) text.Append(HasMaps ? ", Disc 2 maps installed" : ", no Disc 2 maps");
             text.Append('\n');
         }
+        if (SignInRecord.Read(engine.Profiles.Halo3) is { } signIn) text.Append(signIn.Support).Append('\n');
         if (!string.IsNullOrWhiteSpace(problem)) text.Append('\n').Append(problem.Trim()).Append('\n');
         return Redact(text.ToString(), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
     }

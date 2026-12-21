@@ -624,6 +624,53 @@ internal static partial class Tests
         }
         jobs.Exit = 0;
 
+        // The game's own record of its last sign-in replaces the general advice.
+        string signIn = Path.Combine(engine.Profiles.Halo3.Paths.Data, "signin.json"), tag = engine.Profiles.Name;
+        void SignInHelp(string? profile, string online = "", string status = "")
+        {
+            if (profile != null) File.WriteAllText(signIn, $"{{\"profile\":\"{profile}\",\"online\":\"{online}\"," +
+                $"\"status\":\"{status}\",\"detail\":\"why\"}}\n");
+            Press("Menu");
+            Press("Help");
+            Press("Trouble signing in?");
+        }
+        void Leave() { Press("Return to library"); Refresh(); }
+        SignInHelp(null);
+        Check(Has("Repair profile"), "general advice without a record");
+        Leave();
+        SignInHelp(tag, "", "taken");
+        Check(Has(tag + " is taken on Halo 3 Online") && Has("Switch profile") && !Has("Repair profile"),
+            "a refused sign-in says why and offers what helps");
+        Frame("sign-in-taken");
+        Press("Copy details");
+        WaitFor(() => Has("Copied"), "copied sign-in details");
+        string signInText = window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult() ?? "";
+        Check(signInText.Contains("Halo 3 Online: refused, taken (") && !signInText.Contains(tag), "the reason, and no player name");
+        Press("Check my profile");
+        WaitFor(() => Has("Couldn’t sign in"), "the profile shows a failed sign-in");
+        Escape();
+        Press("Close Menu");
+        SignInHelp(tag, "Other Name", "ok");
+        Check(Has("Halo 3 signs in as Other Name"), "a different online name is explained");
+        Frame("sign-in-other-name");
+        Press("Check my profile");
+        WaitFor(() => Has("Signed in as Other Name"), "the profile shows the online name");
+        Frame("sign-in-profile");
+        Escape();
+        Press("Close Menu");
+        SignInHelp("Somebody", "Somebody", "ok");
+        Check(Has("Repair profile") && !Has("Somebody"), "another player's record is not shown");
+        Leave();
+        SignInHelp(tag, "", "update");
+        Check(Has("Check for Halo 3 updates"), "an old game is offered its update");
+        Leave();
+        foreach (string bad in new[] { "{ broken", "[]", "{\"profile\":1,\"status\":\"ok\"}", new string(' ', 9000) })
+        {
+            File.WriteAllText(signIn, bad);
+            Check(SignInRecord.Read(engine.Profiles.Halo3) == null, "an unreadable record is ignored");
+        }
+        File.Delete(signIn);
+
         // A broken program is repaired, not tried again, and the broken copy is not kept as a version to return to.
         foreach (string damage in new[] { "part", "entry", "start" })
         {
