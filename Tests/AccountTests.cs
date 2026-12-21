@@ -760,13 +760,19 @@ internal static partial class Tests
             return File.Exists(file) ? File.ReadAllBytes(file)[0] : null;
         }
 
-        foreach (var machine in new[] { a, b }) Fixtures.Write(Root(machine), "map/sandbox.map", "a Forge map");
+        Fixtures.Write(Root(b), "map/sandbox.map", "a Forge map");
         Save(a, 1, 50, torn: true);
         Check(!a.Sync() && !player.Saves.ContainsKey("checkpoints"), "a save that was cut short is not sent");
         Save(a, 1, 50);
         Save(a, 2, 50, "_2p");
         a.Sync();
         Check(b.Sync() && State(b) == 1 && State(b, "_2p") == 2 && !b.App.Recovery.Inspect(b.App.Profiles).Attention, "solo and co-op saves move together");
+        b.Played(2, 0);
+        Save(b, 3, 0);
+        b.Sync();
+        Check(player.Saves.Keys.Order().SequenceEqual(["checkpoints", "settings"]) &&
+            player.Saves.Values.All(s => !SyncFiles.Unzip(s.Data).Keys.Any(ProfileFiles.ForgeMap)), "Forge maps are not sent");
+        a.Sync();
         Finish(a);
         a.Sync();
         Check(player.Saves["checkpoints"].Data.Length == 0 && b.Sync() && State(b) == null &&

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace HaloReloaded;
 
@@ -80,7 +81,8 @@ internal sealed record ProfileCopy(Title Title, GameProfile Player, string Sourc
     public bool HasProgress => Files.Count > 0;
     public bool Usable => AccessError == null && Damage == null && !Identity.Occupied;
     public DateTimeOffset? Activity => Played ?? Files.Select(f => (DateTimeOffset?)f.Modified).Max();
-    public string Signature => ProfileFiles.DigestText(string.Join("\n", Files.Select(f =>
+    // Without Forge maps, which earlier versions did not list: the player's remembered choice between copies stays valid.
+    public string Signature => ProfileFiles.DigestText(string.Join("\n", Files.Where(f => !ProfileFiles.ForgeMap(f.Name)).Select(f =>
         $"{f.Name}|{f.Size}|{f.Modified.UtcTicks}")));
     public string ContentHash() => ProfileFiles.DigestText(string.Join("\n", Files.Select(f =>
         f.Name + "|" + ProfileFiles.Digest(f.Source))));
@@ -88,7 +90,18 @@ internal sealed record ProfileCopy(Title Title, GameProfile Player, string Sourc
     public PlayerLocation Remember(DateTimeOffset? played, string? alternatives = null) =>
         new(Title.Id, Player.Name, Player.Xuid, Player.Paths.Profiles, Player.Paths.Data, played ?? Played,
             HasProgress, Identity.Present, alternatives, Files.Any(f => f.Name == "profile/profile_settings.bin"),
-            Earned != null, Files.Any(f => f.Name.StartsWith("content/") || f.Name == "profile/save.dat"));
+            Earned != null, KeepsSaves());
+
+    // Saved content that only goes when the player deletes it. The game deletes a mission's save by itself when the
+    // mission is finished or restarted.
+    private bool KeepsSaves()
+    {
+        var missions = Files.Select(f => Mission.Match(f.Name)).Where(m => m.Success).Select(m => m.Groups[1].Value).ToHashSet();
+        return Files.Any(f => f.Name == "profile/save.dat" || f.Name.StartsWith("content/") &&
+            !missions.Any(m => f.Name == m + ".header" || f.Name.StartsWith(m + "/")));
+    }
+    private static readonly Regex Mission = new(@"\A(content/00000001/[^/]+)/(?:gamestate|mmiof)(?:_[234]p)?\.(?:hdr|bmf)\z",
+        RegexOptions.CultureInvariant);
 
     internal static ProfileCopy Inspect(Title t, GameProfile player, string source, PlayerLocation? history, bool writable)
     {
