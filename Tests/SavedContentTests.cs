@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text.Json.Nodes;
 
 namespace HaloReloaded.Tests;
 
@@ -77,6 +78,55 @@ internal static partial class Tests
             }
             Check(!Health().Attention, "all back");
         }
+    }
+
+    // As launcher 1.5.4 wrote it after a game that left a mission's save, with only the folders and times changed.
+    private const string ReleasedNote = """
+        {
+          "Game": 0, "Name": "Night Owl", "Id": "E0007ECA879D104F", "Profiles": "", "Data": "",
+          "Played": "2026-12-21T16:03:29.194752+00:00", "HadProgress": true, "HadIdentity": true, "Alternatives": null,
+          "Settings": false, "Achievements": true, "Saves": true
+        }
+        """;
+
+    // A player updates from launcher 1.5.4 with a mission's save, and may go back to it.
+    private static async Task ReleasedNotes()
+    {
+        foreach (var title in Title.All)
+            foreach (bool finished in new[] { false, true })
+            {
+                using var temp = new Temporary();
+                var fake = new Fixtures();
+                var app = new GameLibrary(new LibraryStore(temp.Root), fake, fake);
+                await app.Run(new(title, Operation.Install, Fixtures.Disc(temp.Folder("disc"), title)), _ => { }, default);
+                app.SelectProfile(Pilot);
+                var player = app.Profiles[title];
+                SeedProfile(title, player, "progress");
+                File.Delete(ProfileFiles.Target(title, player, "profile/save.dat"));
+                Directory.Delete(Path.Combine(ProfileFiles.ContentRoot(title, player), "00000001"), true);
+                string mission = Package(title, player, "personal", ("gamestate.hdr", [1]), ("mmiof.bmf", [1, 2]));
+                app.Store.Save(app.State);
+
+                var library = JsonNode.Parse(File.ReadAllText(app.Store.LibraryFile))!;
+                var note = JsonNode.Parse(ReleasedNote)!;
+                (note["Game"], note["Profiles"], note["Data"]) = ((int)title.Id, player.Paths.Profiles, player.Paths.Data);
+                library["Players"] = new JsonArray(note);
+                File.WriteAllText(app.Store.LibraryFile, library.ToJsonString());
+                if (finished) RemovePackage(mission);
+                app = new GameLibrary(new LibraryStore(temp.Root), fake, fake);
+                Check(app.State.Last(title, Pilot) is { HadProgress: true, Achievements: true } &&
+                    !app.Recovery.Inspect(app.Profiles)[title].Attention, "nothing is missed after updating");
+                await app.Play(title);
+                Check(app.Recovery.Warning == null, "and the game starts");
+
+                // The older launcher blocks Play when a note it knows is no longer true. It knows nothing of this one.
+                Package(title, player, "usermap0", ("variant.slayer", [1]));
+                await app.Play(title);
+                var written = JsonNode.Parse(File.ReadAllText(app.Store.LibraryFile))!["Players"]!.AsArray()
+                    .Single(p => (int)p!["Game"]! == (int)title.Id)!.AsObject();
+                Check(app.State.Last(title, Pilot)!.Saves && written.Select(p => p.Key).Except(note.AsObject().Select(p => p.Key))
+                    .SequenceEqual(["KeptSaves"]) && !written.ContainsKey("Saves"), "nor after going back");
+            }
     }
 
     private static void ForgeMaps()

@@ -2,13 +2,16 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace HaloReloaded;
 
+// Launchers up to 1.5.4 noted a mission's save under the name Saves too. That note says nothing here, so this one has
+// a name of its own, which those launchers ignore in turn.
 internal sealed record PlayerLocation(Game Game, string Name, string Id, string Profiles, string Data,
     DateTimeOffset? Played, bool HadProgress, bool HadIdentity, string? Alternatives = null, bool Settings = false,
-    bool Achievements = false, bool Saves = false);
+    bool Achievements = false, [property: JsonPropertyName("KeptSaves")] bool Saves = false);
 
 internal sealed record ProgressFile(string Name, string Source, long Size, DateTimeOffset Modified);
 
