@@ -74,6 +74,10 @@ internal static class ProfileFiles
         !part.Contains("account", StringComparison.OrdinalIgnoreCase) &&
         !part.Contains("token", StringComparison.OrdinalIgnoreCase);
 
+    // A map the player saved in Forge, in a package of its own. Any other .map file belongs to the game.
+    internal static bool ForgeMap(string name) => name.Split('/') is ["content", "00000001", _, var file] &&
+        file.Equals("sandbox.map", StringComparison.OrdinalIgnoreCase);
+
     internal static bool Allowed(string? name)
     {
         if (name is "profile/profile_settings.bin" or "profile/achievements.bin" or "profile/save.dat") return true;
@@ -81,6 +85,7 @@ internal static class ProfileFiles
         var pieces = name.Split('/');
         if (pieces.Length is < 3 or > 10 || pieces[1].Length != 8 || !pieces[1].All(char.IsAsciiHexDigit)
             || pieces[1] is "00000000" or "00000002" || !pieces.All(SafePart)) return false;
+        if (ForgeMap(name)) return true;
         if (pieces.Length == 3) return name.EndsWith(".header", StringComparison.OrdinalIgnoreCase);
         return Path.GetExtension(name).ToLowerInvariant() is not
             (".exe" or ".com" or ".dll" or ".cmd" or ".ps1" or ".bat" or ".sh" or ".lnk" or ".desktop"

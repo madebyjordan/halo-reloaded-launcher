@@ -78,4 +78,56 @@ internal static partial class Tests
             Check(!Health().Attention, "all back");
         }
     }
+
+    private static void ForgeMaps()
+    {
+        using var temp = new Temporary();
+        var app = SeedBoth(temp, new Fixtures());
+        var player = app.Profiles.Halo3;
+        // As large as the game's own, and nothing in it compresses.
+        static byte[] Map(int seed)
+        {
+            var data = new byte[0xe1f0];
+            new Random(seed).NextBytes(data);
+            return data;
+        }
+        string folder = Package(Title.Halo3, player, "usermap0"), file = Path.Combine(folder, "sandbox.map");
+        string before = ProfileCopy.Inspect(Title.Halo3, player, "", null, false).Signature;
+        var old = app.Recovery.Backup(app.Profiles, BackupReason.Manual)!;
+        File.WriteAllBytes(file, Map(1));
+        Check(ProfileCopy.Inspect(Title.Halo3, player, "", null, false).Signature == before,
+            "a choice between copies remembered by an earlier version still counts");
+        // The game's maps, wherever somebody may have put them.
+        string content = ProfileFiles.ContentRoot(Title.Halo3, player);
+        foreach (string map in new[] { "00000001/usermap0/guardian.map", "00000001/usermap0/maps/sandbox.map", "00000001/sandbox.map",
+            "00000002/pack/sandbox.map", "00000002/pack/ghosttown.map" }) Fixtures.Write(content, map, "the game's");
+        Fixtures.Write(player.Paths.Data, "maps/sandbox.map", "the game's");
+        var backup = app.Recovery.Backup(app.Profiles, BackupReason.Manual)!;
+        var added = backup.Header.Files.Select(f => f.Name).Except(old.Header.Files.Select(f => f.Name)).ToArray();
+        Check(added is ["content/00000001/usermap0/sandbox.map"], "only the player's own map is added: " + string.Join(", ", added));
+
+        File.Delete(file);
+        app.Recovery.Restore(backup, false, Title.Halo3, false, default);
+        Check(File.ReadAllBytes(file).SequenceEqual(Map(1)), "a map comes back from a backup");
+        File.WriteAllBytes(file, Map(2));
+        string newer = Path.Combine(Package(Title.Halo3, player, "usermap1", ("sandbox.map", Map(3))), "sandbox.map");
+        app.Recovery.Restore(old, false, Title.Halo3, false, default);
+        Check(File.ReadAllBytes(file).SequenceEqual(Map(2)) && File.ReadAllBytes(newer).SequenceEqual(Map(3)),
+            "a backup from before maps were included leaves the ones here alone");
+        var export = app.Recovery.Export(app.Profiles, Path.Combine(temp.Root, "export.haloprofile"), default, true);
+        using var second = new Temporary();
+        var other = new GameLibrary(new LibraryStore(second.Root), new Fixtures(), new Fixtures());
+        other.Recovery.Restore(export, true, Title.Halo3, false, default);
+        other.RefreshProfiles();
+        string Imported(string package) => Path.Combine(ProfileFiles.ContentRoot(Title.Halo3, other.Profiles.Halo3), "00000001", package, "sandbox.map");
+        Check(File.ReadAllBytes(Imported("usermap0")).SequenceEqual(Map(2)) && File.ReadAllBytes(Imported("usermap1")).SequenceEqual(Map(3)),
+            "maps move with an exported profile");
+
+        // The game lists 151 saved items.
+        long small = new FileInfo(old.Path).Length;
+        for (int i = 0; i < 151; i++) Package(Title.Halo3, player, "usermap" + i, ("sandbox.map", Map(i)));
+        var full = app.Recovery.Backup(app.Profiles, BackupReason.Manual)!;
+        Check(full.Header.Files.Count(f => ProfileFiles.ForgeMap(f.Name)) == 151 && new FileInfo(full.Path).Length - small < 9_000_000,
+            "every map the game can list adds less than 9 MB: " + (new FileInfo(full.Path).Length - small));
+    }
 }

@@ -81,7 +81,8 @@ internal sealed record ProfileCopy(Title Title, GameProfile Player, string Sourc
     public bool HasProgress => Files.Count > 0;
     public bool Usable => AccessError == null && Damage == null && !Identity.Occupied;
     public DateTimeOffset? Activity => Played ?? Files.Select(f => (DateTimeOffset?)f.Modified).Max();
-    public string Signature => ProfileFiles.DigestText(string.Join("\n", Files.Select(f =>
+    // Without Forge maps, which earlier versions did not list: the player's remembered choice between copies stays valid.
+    public string Signature => ProfileFiles.DigestText(string.Join("\n", Files.Where(f => !ProfileFiles.ForgeMap(f.Name)).Select(f =>
         $"{f.Name}|{f.Size}|{f.Modified.UtcTicks}")));
     public string ContentHash() => ProfileFiles.DigestText(string.Join("\n", Files.Select(f =>
         f.Name + "|" + ProfileFiles.Digest(f.Source))));
