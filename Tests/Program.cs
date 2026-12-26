@@ -58,6 +58,7 @@ internal static partial class Tests
             else if (args is ["--check-sync"]) { CheckGamerscore(); AccountTests().GetAwaiter().GetResult(); CheckLinking(); }
             else if (args is ["--check-gamerscore"]) CheckGamerscore();
             else if (args is ["--check-accounts"]) AccountTests().GetAwaiter().GetResult();
+            else if (args is ["--check-dashboard"]) { DashboardProfiles().GetAwaiter().GetResult(); CheckLinking(); }
             else if (args is ["--check-server", var script]) CheckServer(Path.GetFullPath(script)).GetAwaiter().GetResult();
             else if (args is ["--check-recovery"]) RecoveryTests().GetAwaiter().GetResult();
             else if (args is ["--check-sync", var frames]) CheckLinking(Path.GetFullPath(frames));

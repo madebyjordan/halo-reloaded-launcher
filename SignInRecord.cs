@@ -19,11 +19,11 @@ internal sealed record SignInRecord(string Profile, string Online, string Status
         "ok" when OtherName => $"Halo 3 signs in as {Online}. Your online stats and friends are under that name.",
         "ok" => $"Halo 3 signed in as {Online} the last time you played.",
         "taken" => $"{Profile} is taken on Halo 3 Online, and this device has no sign-in for it. " +
-            "Switch to the gamertag you play on. To choose a new one, press Home in Halo 3 and sign in.",
+            "If it’s yours, recover your profile with a code from your other device.",
         "unreachable" => "Halo 3 couldn’t reach Halo 3 Online. Check your connection and play again.",
         "busy" or "server" => "Halo 3 Online couldn’t sign you in. Try again in a few minutes.",
         "rejected" => $"Halo 3 Online didn’t accept the saved sign-in for {(Online.Length > 0 ? Online : Profile)}. " +
-            "Copy the details and ask for help on Discord.",
+            "Recover your profile using a device where you can still sign in.",
         "update" => "Update Halo 3 to play online.",
         "storage" => "Halo 3 couldn’t save your sign-in. Check that its data folder isn’t read-only and the drive isn’t full.",
         "invalid" => $"{Profile} can’t be used on Halo 3 Online. Choose another gamertag.",

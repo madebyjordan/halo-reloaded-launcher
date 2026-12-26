@@ -392,6 +392,14 @@ internal sealed partial class LauncherWindow : Window
             SwitchProfile();
             return;
         }
+        string player = engine.Profiles.Name;
+        if (engine.Accounts != null && !State.Offline && localPlayer != player &&
+            (State.Profile == null || player != PlayerProfiles.Default) && engine.SignIn == null)
+        {
+            // A restored save or a name brought over from another PC has no proof of online ownership.
+            SetUpProfile(player == PlayerProfiles.Default ? null : player, firstPlay: true);
+            return;
+        }
         repairedPlayer = null;
         launching = true;
         checks?.Cancel();
@@ -439,6 +447,11 @@ internal sealed partial class LauncherWindow : Window
             else warning = engine.Recovery.Warning;
         }
         catch (ProfileAttentionException e) { blocked = e.Health; }
+        catch (AccountException e) when (e.Status == System.Net.HttpStatusCode.Unauthorized)
+        {
+            RecoverProfile(engine.Profiles.Name);
+            return;
+        }
         catch (IOException) when (Recovery.Interrupted) { }
         catch (FileNotFoundException e) when (Installed is { Managed: true } game && !File.Exists(game.Entry))
         {

@@ -105,11 +105,13 @@ The first update downloads a verified program into the Halo Reloaded library and
 
 ![Profile picker and Create Profile card](docs/profiles.png)
 
-Select your name at the top left or choose **Menu → Profiles → Switch profile**. Pick a card to switch immediately, or choose **Create Profile**, enter a gamertag and select **Use profile**. **Edit Profile** opens the current player's details and recovery tools. You can do this before installing either game. The choice carries over to both games, including copies you added, and survives an update, repair or reinstall. Choose **Player 1** to use the built-in player.
+Your online profile is your Halo Reloaded account. Choose **Menu → Profiles → Create Profile**, enter your gamertag and select **Sign in or create profile**. You can do this before installing either game. If you already play on another device, choose **Recover profile**. On your first launch you can also continue as **Player 1**.
+
+Select your name at the top left or choose **Menu → Profiles → Switch profile**. Each card selects a different player. The same player stays selected across Halo 3 and ODST. Each game keeps its own saves and achievements. **Edit Profile** opens the current player’s details and recovery tools.
 
 Halo Reloaded reads the previous per-game selections. A named profile takes precedence over the old default. If both games had different names, the last selected game's name wins and both remain in the picker. On a fresh library, a saved native preference or a single known player can supply the initial name. With several names and no preference, choose one in the picker.
 
-The launcher reads local profile names and IDs from the games' catalogs, ODST identity files and launcher preferences. It passes the selected gamertag to the native launchers. The games handle Halo 3 Online sign-in. The launcher reads the saved Halo 3 Online sign-in for your profile to link your devices and keep your progress the same on each. When you link a new device, that device makes and saves its own. A sign-in is only ever sent to Halo 3 Online, and never goes into backups, exports or support details.
+Halo Reloaded checks for a saved sign-in from either game before registering a name. It verifies the sign-in with Halo 3 Online before sharing it with the other game. Each approved device keeps its own sign-in. Sign-ins stay out of backups, exports and support details.
 
 If the two games show different online names, update both games and Halo Reloaded. Select your named player in **Menu → Profiles → Switch profile**. Open the game that already signs in correctly, confirm the online gamertag in the Guide, then close it and open the other game. The games can share a successful sign-in for that same name on the same server. Existing conflicting accounts are left alone. Use **Help → Trouble signing in?** if a different online name persists. Keep account files private.
 
@@ -161,7 +163,7 @@ The search checks current and previous game locations, shared profiles, standard
 
 If the library itself is missing or unreadable, **Recover library** offers the last working copy. **Rebuild library** is available if the copy also failed. Reconnect existing games from **Manage games** and review the available backups. The damaged library is preserved in the recovery folder.
 
-For online access, select **Trouble signing in?**. In Halo 3, open the Guide with **Home** or the controller Guide button and select **Sign in to Halo 3 Online**. Online sign-in remains separate from local recovery.
+For online access, select **Help → Trouble signing in? → Recover profile**. Restoring local saves alone does not sign you in on a new device.
 
 ### Backups and portable files
 
@@ -222,6 +224,7 @@ dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-linked-updates
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-game-offers
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-profile-ui
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-sync
+dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-dashboard
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-server path/to/server/server.js
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-recovery
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --screens out/screens

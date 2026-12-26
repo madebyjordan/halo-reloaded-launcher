@@ -61,7 +61,7 @@ internal sealed class StandIn : HttpMessageHandler
     {
         string call = request.Method + " " + request.RequestUri!.PathAndQuery;
         if (request.RequestUri.GetLeftPart(UriPartial.Authority) != AccountSignIn.Server ||
-            !Regex.IsMatch(call, @"\A(POST /account/v1/(link/(start|join|answer)|devices/remove)|GET /(account/v1/devices|sync/v1(/[a-z-]+)?)|PUT /sync/v1/[a-z-]+)\z"))
+            !Regex.IsMatch(call, @"\A(POST /xlive/v1/accounts|POST /account/v1/(link/(start|join|answer)|devices/remove)|GET /(account/v1/devices|sync/v1(/[a-z-]+)?)|PUT /sync/v1/[a-z-]+)\z"))
             throw new InvalidOperationException("Unexpected call " + call);
         if (request.Headers.Date != null) throw new InvalidOperationException("The launcher sent a date.");
         var fault = Trouble(call);
@@ -94,6 +94,16 @@ internal sealed class StandIn : HttpMessageHandler
         var json = call.StartsWith("POST") ? JsonDocument.Parse(body).RootElement : default;
         string? Text(string key) => json.TryGetProperty(key, out var v) ? v.GetString() : null;
         static bool Known(string? platform) => platform is "windows" or "mac" or "linux";
+        if (call == "POST /xlive/v1/accounts")
+        {
+            if (request.Headers.Authorization != null) throw new InvalidOperationException("Registration must be anonymous.");
+            string tag = Text("gamertag")!;
+            if (!PlayerProfiles.ValidName(tag)) return Refuse(HttpStatusCode.BadRequest);
+            if (Players.Any(p => p.Name.Equals(tag, StringComparison.OrdinalIgnoreCase))) return Refuse(HttpStatusCode.Conflict);
+            string key = AccountSignIn.NewToken();
+            var created = Register($"0009000000{Players.Count + 1:X6}", tag, key);
+            return Json(new { gamertag = tag, xuid = created.Xuid, token = key }, HttpStatusCode.Created);
+        }
         if (call == "POST /account/v1/link/join")
         {
             string code = Text("code")!, hash = Text("tokenHash")!;

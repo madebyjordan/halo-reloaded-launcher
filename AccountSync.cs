@@ -16,6 +16,73 @@ internal sealed partial class GameLibrary
 
     internal AccountSignIn? SignIn => AccountSignIn.Find(Store, Profiles.Halo3);
 
+    // A new player can start here without installing either game. Simply switching profiles or opening
+    // the launcher never registers a name. Existing credentials have to be verified before being shared.
+    public async Task UseOnlineProfile(string requested, CancellationToken token)
+    {
+        if (Accounts == null || State.Offline) throw new InvalidOperationException("Go online to sign in.");
+        await StopSync();
+        if (Interlocked.Exchange(ref busy, 1) != 0) throw new InvalidOperationException("Another task is running.");
+        try
+        {
+            Recovery.EnsureIdle();
+            string name = Profiles.Canonical(requested.Trim());
+            var player = await Task.Run(() => Recovery.CheckAccount(name), token);
+            var saved = AccountSignIn.All(Store, player);
+            AccountSignIn signIn;
+            if (saved.Length > 0)
+                signIn = await VerifySignIn(player, saved, token);
+            else
+            {
+                if (State.Accounts.Keys.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                    throw new AccountException(HttpStatusCode.Unauthorized, "Recover your profile on this device.");
+                AccountSignIn.PrepareRegistration(Store, player);
+                token.ThrowIfCancellationRequested();
+                // Once sent, finish saving even if the window closes. Registration must never be retried automatically.
+                signIn = await Accounts.Create(name, CancellationToken.None);
+            }
+            signIn.Save(Store, player);
+            SelectPlayer(player.Name);
+            KeepAccount(Profiles.Name, signIn.Xuid);
+        }
+        finally { Volatile.Write(ref busy, 0); }
+        await Sync(token, TimeSpan.FromSeconds(5));
+    }
+
+    private async Task<AccountSignIn> VerifySignIn(GameProfile player, AccountSignIn[] saved, CancellationToken token)
+    {
+        string id = saved[0].Xuid;
+        AccountSignIn.CheckOwner(Store, player, id);
+        if (saved.Any(s => s.Xuid != id)) throw new InvalidDataException(AccountSignIn.Taken(player));
+        foreach (var candidate in saved)
+        {
+            try
+            {
+                var account = await Accounts!.Devices(candidate.Token, token);
+                if (account.Xuid != id || !account.Name.Equals(player.Name, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(AccountSignIn.Taken(player));
+                return candidate with { Name = account.Name };
+            }
+            // Only a rejected key permits trying another copy for this same account.
+            catch (AccountException e) when (e.Status == HttpStatusCode.Unauthorized) { }
+        }
+        throw new AccountException(HttpStatusCode.Unauthorized, "Recover your profile on this device.");
+    }
+
+    // Upgrade an existing install on the first cross-game launch. Only share a verified sign-in,
+    // never register an account or opt the player into progress uploads just because they clicked Play.
+    internal async Task ShareForPlay(Title title, CancellationToken token)
+    {
+        var profiles = Profiles;
+        if (Accounts == null || State.Offline || profiles.Name == PlayerProfiles.Default) return;
+        var saved = AccountSignIn.All(Store, profiles.Halo3);
+        if (!AccountSignIn.NeedsSharing(Store, profiles, title, saved)) return;
+        AccountSignIn.Check(Store, profiles.Halo3);
+        var verified = await VerifySignIn(profiles.Halo3, saved, token);
+        token.ThrowIfCancellationRequested();
+        if (profiles == Profiles) verified.Save(Store, profiles.Halo3);
+    }
+
     // Brings the selected profile up to date, or leaves it as it is: a sync that cannot finish is made up for by the next.
     // True when files here changed.
     public Task<bool> Sync(CancellationToken token, TimeSpan? limit = null)
@@ -192,6 +259,9 @@ internal sealed partial class GameLibrary
     public async Task Approve(AccountSignIn signIn, Account account, CancellationToken token)
     {
         await StopSync();
+        if (account.Xuid != signIn.Xuid || SignIn != signIn)
+            throw new InvalidDataException("The signed-in player changed. Get a new code.");
+        AccountSignIn.CheckOwner(Store, Profiles.Halo3, account.Xuid);
         KeepAccount(Profiles.Name, signIn.Xuid);
         await Persist(() => SyncAll(Profiles, signIn, true, token), token);
         try
@@ -223,6 +293,13 @@ internal sealed partial class GameLibrary
         Task<LinkNumber> Ask() => Accounts!.Join(code, PlatformName, hash, token);
         var link = await Ask();
         var player = await Task.Run(() => Recovery.CheckAccount(link.Name), token);
+        AccountSignIn.CheckOwner(Store, player, link.Xuid);
+        (Account, string) Confirmed(Account confirmed)
+        {
+            if (confirmed.Xuid != link.Xuid || confirmed.Name != link.Name)
+                throw new InvalidDataException("The profile changed during approval. Start again with a new code.");
+            return (confirmed, secret);
+        }
         var signIns = AccountSignIn.All(Store, player);
         // Whether it still works or not.
         if (signIns.Any(old => old.Xuid != link.Xuid)) throw new InvalidDataException(AccountSignIn.Taken(player));
@@ -240,7 +317,7 @@ internal sealed partial class GameLibrary
         for (int tries = 1; ; tries++)
         {
             await Task.Delay(Accounts!.Poll, token);
-            try { return (await Accounts.Devices(secret, token), secret); }
+            try { return Confirmed(await Accounts.Devices(secret, token)); }
             catch (AccountException e) when (e.Status == HttpStatusCode.Unauthorized || e.Temporary) { }
             // Not approved looks the same as cancelled. Joining again tells them apart.
             if (tries % 5 != 0) continue;
@@ -248,7 +325,7 @@ internal sealed partial class GameLibrary
             catch (AccountException e) when (e.Temporary) { }
             catch (AccountException e) when (e.Status == HttpStatusCode.NotFound)
             {
-                try { return (await Persist(() => Accounts.Devices(secret, token), token), secret); }
+                try { return Confirmed(await Persist(() => Accounts.Devices(secret, token), token)); }
                 catch (AccountException again) when (again.Status == HttpStatusCode.Unauthorized)
                 {
                     throw new AccountException(e.Status, "The code expired or was cancelled on your other device.");
@@ -278,6 +355,7 @@ internal sealed partial class GameLibrary
         if (Accounts == null || State.Offline || SignIn is not { } signIn) return null;
         string name = Profiles.Name;
         var account = await Accounts.Devices(signIn.Token, token);
+        if (account.Xuid != signIn.Xuid || name != Profiles.Name || SignIn != signIn) return null;
         // Covers a machine that was linked just before its launcher closed.
         if (account.Machines.Length > 1 && !Store.NeedsLibraryRecovery) KeepAccount(name, account.Xuid);
         return account;

@@ -34,6 +34,31 @@ internal sealed class AccountServer(HttpMessageHandler? handler = null)
     internal static bool ValidCode(string code) => code.Length == 6 && code.All("23456789ABCDEFGHJKLMNPQRSTUVWXYZ".Contains);
     internal TimeSpan Poll { get; init; } = TimeSpan.FromSeconds(2);
 
+    // The same registration as the games. Only an explicit request for a new profile can make
+    // this call. Never send a bearer token here (the game endpoint can also rename accounts).
+    internal async Task<AccountSignIn> Create(string name, CancellationToken token)
+    {
+        JsonElement json;
+        try
+        {
+            json = await Post<JsonElement>("/xlive/v1/accounts", null, new { gamertag = name }, token);
+        }
+        catch (AccountException e) when (e.Status == HttpStatusCode.BadRequest)
+        {
+            throw new AccountException(e.Status, "That gamertag can’t be used online.");
+        }
+        catch (AccountException e) when (e.Status == HttpStatusCode.TooManyRequests)
+        {
+            throw new AccountException(e.Status, "Too many profiles created recently. Try again later.");
+        }
+        string? Field(string key) => json.ValueKind == JsonValueKind.Object && json.TryGetProperty(key, out var value)
+            && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+        string? id = Field("xuid"), secret = Field("token");
+        if (Field("gamertag") != name || !ProfileFiles.ValidId(id) || !AccountSignIn.ValidToken(secret))
+            throw Unusable();
+        return new(id!.ToUpperInvariant(), name, secret!);
+    }
+
     public Task<LinkCode> Start(string signIn, string platform, CancellationToken token) =>
         Post<LinkCode>("/account/v1/link/start", signIn, new { platform }, token);
 

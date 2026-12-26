@@ -105,6 +105,7 @@ internal static partial class Tests
     private static async Task AccountTests()
     {
         SignInFile();
+        await DashboardProfiles();
         SettingsRecord();
         LinkingFirstTime();
         SyncEitherWay();
@@ -114,6 +115,77 @@ internal static partial class Tests
         await LinkingRefused();
         await LinkingTrouble();
         CheckpointSync();
+    }
+
+    private static async Task DashboardProfiles()
+    {
+        using var temp = new Temporary();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = limit.Token;
+        var server = new StandIn();
+        var pc = new Computer(temp, server, "desktop").Open();
+        var mac = new Computer(temp, server, "laptop", Target.MacArm64).Open();
+        const string create = "POST /xlive/v1/accounts";
+        pc.Offline = true;
+        await Throws<InvalidOperationException>(() => pc.App.UseOnlineProfile(Pilot, token), "offline never registers");
+        pc.Offline = false;
+        await Throws<InvalidDataException>(() => pc.App.UseOnlineProfile("Player 1", token), "never register the placeholder");
+        Check(server.Count(create) == 0, "no registration calls so far");
+        await pc.App.UseOnlineProfile(Pilot, token);
+        var original = pc.App.SignIn!;
+        Check(original.Name == Pilot && server.Players.Single().Xuid == original.Xuid &&
+            pc.App.Profiles.Odst.Name == Pilot && pc.App.Profiles.Halo3.Name == Pilot, "one profile before either game is installed");
+        string path = AccountSignIn.FileName(Pilot);
+        string shared = Path.Combine(pc.App.Store.SharedAccounts, path);
+        string own = Path.Combine(pc.Player.Paths.Data, path);
+        Check(File.ReadAllText(own) == File.ReadAllText(shared), "either game can start first");
+        pc.Open();
+        await pc.App.UseOnlineProfile(Pilot.ToLowerInvariant(), token);
+        Check(pc.App.SignIn == original && server.Count(create) == 1, "reopening uses the saved sign-in");
+
+        mac.App.SelectProfile("Second Player");
+        await Throws<AccountException>(() => mac.App.UseOnlineProfile(Pilot, token), "a taken name asks for recovery");
+        Check(mac.App.Profiles.Name == "Second Player" && mac.App.SignIn == null &&
+              !mac.App.Profiles.Names.Contains(Pilot), "the second player is unchanged before approval");
+        LinkDevices(pc, mac);
+        Check(mac.App.SignIn!.Xuid == original.Xuid && mac.App.SignIn.Token != original.Token &&
+              mac.App.Profiles.Names.Contains("Second Player"), "recovery signs in the right player with a separate key");
+
+        string odst = Path.Combine(pc.App.Profiles.Odst.Paths.Profiles, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(odst)!);
+        File.Move(own, odst);
+        File.Delete(shared);
+        var other = new Computer(temp, server, "odst").Open();
+        string otherOdst = Path.Combine(other.App.Profiles.Odst.Paths.Profiles, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(otherOdst)!);
+        File.Copy(odst, otherOdst);
+        other.App.SelectProfile(Pilot);
+        await other.App.ShareForPlay(Title.Halo3, token);
+        Check(other.App.SignIn == original && File.Exists(Path.Combine(other.App.Store.SharedAccounts, path)),
+            "an ODST-only sign-in reaches Halo 3 before play");
+        Check(other.App.State.Accounts.Count == 0, "sharing an existing key does not opt in to uploads");
+        var third = new Computer(temp, server, "halo3").Open();
+        third.App.SelectProfile(Pilot);
+        SignedIn(third.App, original.Xuid, Pilot, original.Token);
+        await third.App.ShareForPlay(Title.Odst, token);
+        Check(File.Exists(Path.Combine(third.App.Store.SharedAccounts, path)), "a Halo 3-only sign-in reaches ODST");
+        string conflicting = Path.Combine(third.App.Profiles.Odst.Paths.Profiles, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(conflicting)!);
+        File.WriteAllText(conflicting, File.ReadAllText(odst).Replace(original.Xuid, OtherXuid));
+        await Throws<InvalidDataException>(() => third.App.ShareForPlay(Title.Odst, token), "different players must not be combined");
+        Check(File.ReadAllText(conflicting).Contains(OtherXuid) && third.App.SignIn == original, "both copies are intact");
+        string stale = AccountSignIn.NewToken();
+        SignedIn(pc.App, original.Xuid, Pilot, stale);
+        await pc.App.UseOnlineProfile(Pilot, token);
+        Check(pc.App.SignIn == original && File.ReadAllText(shared) == File.ReadAllText(odst),
+            "a working key repairs a stale copy of the same account");
+        File.Delete(odst);
+        File.Delete(shared);
+        SignedIn(pc.App, original.Xuid, Pilot, stale);
+        await Throws<AccountException>(() => pc.App.UseOnlineProfile(Pilot, token), "rejected keys require recovery");
+        File.Delete(own);
+        await Throws<AccountException>(() => pc.App.UseOnlineProfile(Pilot, token), "known profile with missing key");
+        Check(server.Count(create) == 2 && server.Players.Count == 1, "no new account was silently created");
     }
 
     private static void SignInFile()

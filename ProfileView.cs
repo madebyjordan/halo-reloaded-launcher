@@ -190,9 +190,15 @@ internal sealed partial class LauncherWindow
         engine.RefreshProfiles();
         var record = SignInRecord.Read(engine.Profiles.Halo3);
         var panel = Panel("Trouble signing in?", record?.Explanation ??
-            "Check the gamertag in the launcher first. If your progress is missing, repair your local profile before playing.\n\n" +
-            "In Halo 3, press Home or the controller Guide button, choose Sign in to Halo 3 Online and pick your gamertag.\n\n" +
-            "Backups contain local progress. Online sign-in is separate. The launcher never needs your password.");
+            "Use the same profile for both games. Choose Recover profile to sign in with a code from your other device. " +
+            "If your local progress is missing, choose Repair profile.");
+        if (engine.Accounts != null && !State.Offline)
+        {
+            if (record == null)
+                panel.Children.Add(Row("Sign in or create profile", () =>
+                    SetUpProfile(engine.Profiles.Name == PlayerProfiles.Default ? null : engine.Profiles.Name)));
+            panel.Children.Add(Row("Recover profile", () => EnterCode(), record?.Status is "taken" or "rejected"));
+        }
         if (record == null)
         {
             panel.Children.Add(Row("Repair profile", SearchForProfiles, true));

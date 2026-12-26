@@ -57,7 +57,18 @@ internal sealed partial class LauncherWindow
 
     private void DrawDevices()
     {
-        if (devices is not { } list || list.Player != engine.Profiles.Name || list.Account.Machines.Length < 2) return;
+        if (devices is not { } list || list.Player != engine.Profiles.Name)
+        {
+            if (engine.Accounts != null && !State.Offline)
+                canvas.At(TextButton("Sign in or recover profile", () => Safely(() =>
+                    SetUpProfile(engine.Profiles.Name == PlayerProfiles.Default ? null : engine.Profiles.Name)), Highlight, 20), 480, 516);
+            return;
+        }
+        if (list.Account.Machines.Length < 2)
+        {
+            canvas.At(Label("Signed in as " + list.Account.Name, 20, Highlight, width: 410), 480, 516);
+            return;
+        }
         var rows = new StackPanel { Spacing = 4 };
         foreach (var machine in list.Account.Machines)
         {
@@ -84,7 +95,29 @@ internal sealed partial class LauncherWindow
         ShowModal(panel);
     }
 
-    private void EnterCode()
+    private void UseOnlineProfile(string name)
+    {
+        Link(async cancel =>
+        {
+            Working("Signing in");
+            await engine.UseOnlineProfile(name, cancel.Token);
+            localPlayer = null;
+            records.Clear();
+            profileHealth = null;
+            repairedPlayer = null;
+        }, name);
+    }
+
+    private void RecoverProfile(string name)
+    {
+        var panel = Panel("Recover profile", $"{name} already exists. On a device where you play as {name}, open Menu → Profiles → Get code.");
+        panel.Children.Add(Row("Enter code", () => EnterCode(name), true));
+        panel.Children.Add(Row("Switch profile", SwitchProfile));
+        panel.Children.Add(Row("Cancel", Dismiss));
+        ShowModal(panel);
+    }
+
+    private void EnterCode(string? expected = null)
     {
         var panel = Panel("Enter code", "On your other device, open Menu → Profiles → Get code.");
         var input = new TextBox { MaxLength = 12, FontSize = 24, Watermark = "Six-character code" };
@@ -92,7 +125,7 @@ internal sealed partial class LauncherWindow
         void Connect()
         {
             string code = input.Text?.Trim().ToUpperInvariant() ?? "";
-            if (AccountServer.ValidCode(code)) { Join(code); return; }
+            if (AccountServer.ValidCode(code)) { Join(code, expected); return; }
             input.BorderBrush = Ink(AttentionColor);
             input.Focus();
         }
@@ -130,14 +163,16 @@ internal sealed partial class LauncherWindow
     private void GetCode()
     {
         if (engine.Accounts == null || State.Offline) { Message("You’re offline", "Go online to link a device."); return; }
-        if (engine.SignIn is not { } signIn)
+        if (engine.SignIn == null)
         {
-            Message("Open Halo 3 first", engine.Profiles.Name + " hasn’t signed in to Halo 3 Online on this device yet.");
+            SetUpProfile(engine.Profiles.Name == PlayerProfiles.Default ? null : engine.Profiles.Name);
             return;
         }
         Link(async cancel =>
         {
             var token = cancel.Token;
+            await engine.ShareForPlay(HaloReloaded.Title.Halo3, token);
+            var signIn = engine.SignIn ?? throw new IOException("Select your profile and try again.");
             var offer = await engine.GetCode(signIn, token);
             var life = TimeSpan.FromSeconds(Math.Clamp(offer.Seconds, 1, 3600));
             cancel.CancelAfter(life);
@@ -185,7 +220,7 @@ internal sealed partial class LauncherWindow
         });
     }
 
-    private void Join(string code)
+    private void Join(string code, string? expected)
     {
         if (engine.Accounts == null || State.Offline) { Message("You’re offline", "Go online to link a device."); return; }
         Link(async cancel =>
@@ -193,6 +228,8 @@ internal sealed partial class LauncherWindow
             Working("Connecting", cancel);
             var (account, secret) = await engine.Join(code, link =>
             {
+                if (expected != null && !expected.Equals(link.Name, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"That code is for a different profile. Get a code for {expected}.");
                 var panel = NumberPanel(link.Number, link.Name);
                 panel.Children.Add(Row("Cancel", cancel.Cancel));
                 ShowModal(panel);
@@ -200,6 +237,7 @@ internal sealed partial class LauncherWindow
             // Approved. From here only closing the launcher stops it.
             Working(account.Name);
             await engine.Add(account, secret, lifetime.Token);
+            localPlayer = null;
             records.Clear();
             profileHealth = null;
             repairedPlayer = null;
@@ -214,7 +252,7 @@ internal sealed partial class LauncherWindow
         ShowModal(panel);
     }
 
-    private void Link(Func<CancellationTokenSource, Task> work)
+    private void Link(Func<CancellationTokenSource, Task> work, string? signingIn = null)
     {
         if (operation != null || engine.Busy || recoveryRequired || profileJob) return;
         Run(async () =>
@@ -224,10 +262,10 @@ internal sealed partial class LauncherWindow
             profileJob = true;
             checks?.Cancel();
             menuNotice = null;
-            string? failure = null;
+            Exception? failure = null;
             try { await work(cancel); }
-            catch (OperationCanceledException) { }
-            catch (Exception e) { failure = Explain(e); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+            catch (Exception e) { failure = e; }
             finally
             {
                 operation = null;
@@ -235,13 +273,20 @@ internal sealed partial class LauncherWindow
                 Dismiss();
             }
             if (closing) return;
-            if (!Unfinished())
+            if (Unfinished()) return;
+            if (failure == null && !cancel.IsCancellationRequested && signingIn != null)
             {
-                Draw();
-                ReadPlayers();
+                OpenPage(Page.Library);
+                CheckProfileHealth();
             }
+            else Draw();
+            ReadPlayers();
             ReadDevices();
-            if (failure != null && !recoveryRequired) Message("Couldn’t link", failure);
+            if (failure is AccountException { Status: HttpStatusCode.Unauthorized } ||
+                signingIn != null && failure is AccountException { Status: HttpStatusCode.Conflict })
+                RecoverProfile(signingIn ?? engine.Profiles.Name);
+            else if (failure != null)
+                Message(signingIn == null ? "Couldn’t link" : "Couldn’t sign in", Explain(failure));
         });
     }
 }

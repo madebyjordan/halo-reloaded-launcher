@@ -48,22 +48,35 @@ internal static partial class Tests
             var handler = new LocalServer(ports[0]);
             using var game = new HttpClient(handler, false) { BaseAddress = new Uri("http://127.0.0.1") };
             game.DefaultRequestHeaders.Add("X-Halo3-Protocol-Version", "1");
-            // As the game makes an account.
-            HttpResponseMessage? made = null;
-            while (made == null)
+            // Wait for the listener without risking a second registration.
+            while (true)
             {
                 if (node.HasExited) throw new InvalidOperationException("The server stopped.");
-                try { made = await game.PostAsJsonAsync("/xlive/v1/accounts", new { gamertag = Pilot }, limit.Token); }
+                try { using var ready = await game.GetAsync("/status", limit.Token); break; }
                 catch (HttpRequestException) { await Task.Delay(100, limit.Token); }
             }
-            var account = await made.Content.ReadFromJsonAsync<JsonElement>(limit.Token);
-            Check(made.StatusCode == HttpStatusCode.Created, "a made-up account");
-            string xuid = account.GetProperty("xuid").GetString()!, secret = account.GetProperty("token").GetString()!;
 
             var a = new Computer(temp, handler, "A").Open();
             var b = new Computer(temp, handler, "B", Target.MacArm64).Open();
-            a.App.SelectProfile(Pilot);
-            SignedIn(a.App, xuid, Pilot, secret);
+            await a.App.UseOnlineProfile(Pilot, limit.Token);
+            string xuid = a.App.SignIn!.Xuid, secret = a.App.SignIn.Token;
+            // Resume as the game, using only the sign-in in the folder shared by both games.
+            var shared = Path.Combine(a.App.Store.SharedAccounts, AccountSignIn.FileName(Pilot));
+            using var saved = JsonDocument.Parse(File.ReadAllBytes(shared));
+            game.DefaultRequestHeaders.Authorization = new("Bearer", saved.RootElement.GetProperty("token").GetString());
+            using var resumed = await game.PostAsJsonAsync("/xlive/v1/accounts", new { gamertag = Pilot }, limit.Token);
+            Check(resumed.StatusCode == HttpStatusCode.OK &&
+                (await resumed.Content.ReadFromJsonAsync<JsonElement>(limit.Token)).GetProperty("xuid").GetString() == xuid,
+                "a native game can use the launcher's profile");
+            try
+            {
+                await b.App.UseOnlineProfile(Pilot, limit.Token);
+                throw new InvalidOperationException("The same gamertag was registered twice.");
+            }
+            catch (AccountException e) when (e.Status == HttpStatusCode.Conflict)
+            {
+                Check(b.App.SignIn == null && !b.App.Profiles.Names.Contains(Pilot), "a second device is directed to recovery");
+            }
             a.Played(1, 1000, (40, 1));
             b.App.SelectProfile(Pilot);
             b.Played(5, 0, (42, 4));

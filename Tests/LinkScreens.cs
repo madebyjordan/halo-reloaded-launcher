@@ -65,6 +65,29 @@ internal static partial class Tests
             bitmap.Save(Path.Combine(frames, name + ".png"));
         }
 
+        // First Play in a new library offers both routes without requiring a game to create the player.
+        var fresh = new Computer(temp, new StandIn(), "fresh").Open();
+        Fixtures.Write(fresh.Home, "game");
+        fresh.App.Store.Save(fresh.App.State.With(Title.Halo3,
+            new Slot(new Installation(Path.Combine(fresh.Home, "game"), "v1.0.0", false, LinkedPaths: fresh.Player.Paths))));
+        fresh.App.RefreshProfiles();
+        var welcome = new LauncherWindow(fresh.App, automatic: false);
+        welcome.Show();
+        Refresh(welcome);
+        Press(welcome, "PLAY");
+        Check(Find(welcome, "Recover profile") != null && Find(welcome, "Continue as Player 1") != null,
+            "recover or continue with the built-in profile");
+        Press(welcome, "Cancel");
+        fresh.App.SelectProfile(Pilot);
+        Press(welcome, "PLAY");
+        Check(welcome.GetVisualDescendants().OfType<TextBox>().Single().Text == Pilot &&
+            Find(welcome, "Recover profile") != null, "a restored local name without a key is offered recovery before Play");
+        Press(welcome, "Sign in or create profile");
+        Until(welcome, () => fresh.App.SignIn?.Name == Pilot && Ready(welcome, fresh), "the account is ready in the launcher");
+        Check(fresh.Fixtures.Called.Count == 0 && fresh.App.Profiles.Odst.Name == Pilot, "no game started to claim the profile");
+        welcome.Close();
+        Refresh(welcome);
+
         foreach (var w in new[] { pc, linux })
         {
             w.Show();
@@ -78,8 +101,14 @@ internal static partial class Tests
             Find(pc, "Remove") == null, "one machine: no list and no description");
         Frame(pc, "profiles");
         Press(linux, "Get code");
-        Check(Texts(linux).Contains("Open Halo 3 first"), "no code without a sign-in");
-        Press(linux, "OK");
+        Check(Find(linux, "Recover profile") != null, "a new player can use the launcher without a game");
+        linux.GetVisualDescendants().OfType<TextBox>().Single().Text = Pilot;
+        Press(linux, "Sign in or create profile");
+        Until(linux, () => Texts(linux).Any(t => t.Contains("already exists")), "a taken name offers recovery");
+        Check(b.App.SignIn == null && b.App.Profiles.Name != Pilot, "no local duplicate");
+        Press(linux, "Enter code");
+        Check(Find(linux, "Connect") != null, "the player can enter a code immediately");
+        Press(linux, "Cancel");
 
         void Offer()
         {

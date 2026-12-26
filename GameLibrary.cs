@@ -34,6 +34,11 @@ internal sealed partial class GameLibrary(LibraryStore store, IPackages packages
     public void SelectProfile(string name)
     {
         if (Busy) throw new InvalidOperationException("Wait for the current task to finish.");
+        SelectPlayer(name);
+    }
+
+    private void SelectPlayer(string name)
+    {
         name = name.Trim();
         if (!PlayerProfiles.ValidName(name))
             throw new InvalidDataException("Start with a letter. Use up to 15 letters, digits and single spaces.");
@@ -376,6 +381,13 @@ internal sealed partial class GameLibrary(LibraryStore store, IPackages packages
             RefreshProfiles();
             if (game.Managed && !Store.IsMac) PreparedDisc.Follow(Profiles[t].Paths.Data, game.Disc!);
             await Task.Run(() => Recovery.BeforePlay(Profiles, t));
+            using (var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            {
+                try { await ShareForPlay(t, limit.Token); }
+                // A service outage must not lock anyone out of their installed game.
+                catch (AccountException e) when (e.Status != System.Net.HttpStatusCode.Unauthorized) { }
+                catch (OperationCanceledException) when (limit.IsCancellationRequested) { }
+            }
             var command = Store.IsMac ? MacGame.Launch(game, Profiles[t]) : Command.Play(t, game, Profiles[t]);
             var stopwatch = Stopwatch.StartNew();
             var result = await processes.Run(command, (fraction, detail) =>

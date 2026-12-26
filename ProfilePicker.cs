@@ -152,34 +152,61 @@ internal sealed partial class LauncherWindow
         canvas.At(Hit("Edit Profile", edit, () => Safely(ProfileDialog)), 540, 636);
     }
 
-    private void CreateProfile()
+    private void CreateProfile() => SetUpProfile();
+
+    // An explicit local choice applies to this player for this session, never to a different player.
+    private string? localPlayer;
+
+    private void SetUpProfile(string? current = null, bool firstPlay = false)
     {
-        var panel = Panel("Create Profile", engine.Store.IsMac ? "Choose a Halo 3 gamertag." :
-            "Choose one gamertag for Halo 3 and ODST.");
-        var input = new TextBox { MaxLength = 15, FontSize = 22, Watermark = "Gamertag" };
+        bool online = engine.Accounts != null && !State.Offline;
+        var panel = Panel(online ? "Your Halo Reloaded profile" : "Create Profile", online
+            ? "One gamertag signs you in to Halo 3 and ODST. Already play on another device? Recover your profile with a code."
+            : "Choose a local gamertag for this device.");
+        var input = new TextBox { MaxLength = 15, FontSize = 22, Watermark = "Gamertag", Text = current };
         var feedback = Info("Start with a letter. Use up to 15 letters, digits and single spaces.");
         panel.Children.Add(input);
         panel.Children.Add(feedback);
-        void Create()
+        void Create(bool local)
         {
             string name = input.Text?.Trim() ?? "";
-            if (!PlayerProfiles.ValidName(name) || engine.Profiles.Names.Contains(name, StringComparer.OrdinalIgnoreCase))
+            if (!PlayerProfiles.ValidName(name) || name.Equals(PlayerProfiles.Default, StringComparison.OrdinalIgnoreCase) ||
+                local && engine.Profiles.Names.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
-                feedback.Text = PlayerProfiles.ValidName(name) ? "That profile already exists. Choose a different gamertag." :
+                feedback.Text = PlayerProfiles.ValidName(name) ? "That profile is already here. Select it under Switch profile." :
                     "Start with a letter. Use up to 15 letters, digits and single spaces.";
                 feedback.Foreground = Ink(AttentionColor);
                 input.Focus();
                 return;
             }
-            ActivateProfile(name);
+            if (local)
+            {
+                localPlayer = name;
+                ActivateProfile(name);
+            }
+            else UseOnlineProfile(name);
         }
         input.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
             e.Handled = true;
-            Safely(Create);
+            Safely(() => Create(!online));
         };
-        panel.Children.Add(Row("Use profile", Create, true));
+        if (online)
+        {
+            panel.Children.Add(Row("Sign in or create profile", () => Create(false), true));
+            panel.Children.Add(Row("Recover profile", () => EnterCode()));
+        }
+        if (firstPlay)
+            panel.Children.Add(Row("Continue as " + engine.Profiles.Name, () =>
+            {
+                localPlayer = engine.Profiles.Name;
+                engine.SelectProfile(localPlayer);
+                Dismiss();
+                Run(Play, selected.Name + " couldn’t start");
+            }));
+        else if (current == null)
+            panel.Children.Add(Row(online ? "Create local profile" : "Use profile", () => Create(true), !online));
         panel.Children.Add(Row("Cancel", Dismiss));
         ShowModal(panel);
         input.Focus();
