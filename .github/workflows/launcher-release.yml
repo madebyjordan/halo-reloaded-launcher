@@ -73,7 +73,8 @@ jobs:
 
   mac:
     name: Universal Mac launcher
-    runs-on: macos-26
+    # Exercise the older supported host on test builds, keep the release toolchain fixed.
+    runs-on: ${{ inputs.publish && 'macos-26' || 'macos-15' }}
     timeout-minutes: 90
     environment: ${{ inputs.publish && 'macos-release' || 'macos-test' }}
     steps:
