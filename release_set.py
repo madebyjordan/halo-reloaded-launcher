@@ -8,12 +8,17 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import uuid
 
 from publish import NAMES, VERSION
 
 REPO = "madebyjordan/halo-reloaded-launcher"
 TAG = "halo-reloaded"
+LATEST = f"https://github.com/{REPO}/releases/latest"
+FEED_TITLE = "Halo Reloaded automatic updates"
+FEED_NOTES = (f"[Download the latest launcher and read the release notes]({LATEST}).\n\n"
+              "Installed launchers use the files here to check for updates.")
 PACKAGES = (*NAMES.values(), "HaloReloaded.dmg")
 POINTERS = tuple(name + ".update" for name in PACKAGES)
 FILES = tuple(name + ext for name in PACKAGES for ext in ("", ".sha256")) + POINTERS
@@ -81,7 +86,7 @@ class Channel:
 
     @staticmethod
     def gh(*args):
-        return subprocess.check_output(["gh", *args], text=True, env=dict(os.environ, GH_REPO=REPO))
+        return subprocess.check_output(["gh", *args], encoding="utf-8", env=dict(os.environ, GH_REPO=REPO))
 
     def current(self, *, draft=False):
         endpoint = f"{self.api}/tags/{TAG}"
@@ -103,7 +108,7 @@ class Channel:
 
     def create(self, paths):
         self.gh("release", "create", TAG, *paths, "--draft", "--target", os.environ["GITHUB_SHA"],
-                "--title", "Halo Reloaded", "--notes", "Halo Reloaded launcher for Windows, Linux and macOS.",
+                "--title", FEED_TITLE, "--notes", FEED_NOTES,
                 "--prerelease", "--latest=false")
 
     def activate(self):
@@ -120,6 +125,102 @@ class Channel:
 
     def remove(self, asset):
         self.gh("api", "-X", "DELETE", f"{self.api}/assets/{asset['id']}")
+
+
+def release_notes():
+    base = f"https://github.com/{REPO}/releases/download/v{VERSION}"
+    downloads = " · ".join(f"[{system}]({base}/{name})" for system, name in (
+        ("Windows x64", NAMES["win-x64"]), ("macOS (Apple silicon and Intel)", "HaloReloaded.dmg"),
+        ("Linux x86-64", NAMES["linux-x64"])))
+    path = Path(__file__).parent / "releases" / f"{VERSION}.md"
+    notes = path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    return f"**Download Halo Reloaded**\n\n{downloads}\n\n{notes}".strip()
+
+
+def confirm(read):
+    """GitHub's release list, tag and Latest can lag a successful write. Only retry reads."""
+    for delay in (1, 2, 4, 8):
+        try:
+            return read()
+        except (ValueError, subprocess.CalledProcessError):
+            time.sleep(delay)
+    return read()
+
+
+class VersionedRelease:
+    """Create one permanent, verified release per version. Never replace its files or move its tag."""
+
+    def __init__(self, sha, gh):
+        if not re.fullmatch("[0-9a-f]{40}", sha):
+            raise ValueError("Expected a full launcher commit SHA.")
+        self.sha = sha
+        self.tag = f"v{VERSION}"
+        self.gh = gh
+
+    def lookup(self, *, required=False):
+        # The public by-tag endpoint hides unpublished drafts. Find either kind so a
+        # failed upload can resume without creating another release for this version.
+        identifier = self.gh("api", "--paginate", f"{Channel.api}?per_page=100", "--jq",
+                             f'.[] | select(.tag_name == "{self.tag}") | .id').strip()
+        if not identifier:
+            if required:
+                raise ValueError(f"Cannot find the {self.tag} release.")
+            return None
+        if not identifier.isdecimal():
+            raise ValueError(f"Expected a single release for {self.tag}.")
+        result = json.loads(self.gh("api", f"{Channel.api}/{identifier}"))
+        if (result["tag_name"] != self.tag or result["prerelease"] or
+                result["target_commitish"] != self.sha):
+            raise ValueError(f"Release {self.tag} does not match the tested revision.")
+        return result
+
+    def check_tag(self, published):
+        refs = json.loads(self.gh("api", f"repos/{REPO}/git/matching-refs/tags/{self.tag}"))
+        target = next((r["object"] for r in refs if r["ref"] == f"refs/tags/{self.tag}"), None)
+        if target is None and not published:
+            return
+        if not target or target["type"] != "commit" or target["sha"] != self.sha:
+            raise ValueError(f"Expected {self.tag} to point to {self.sha}.")
+
+    def verify_assets(self, record, hashes):
+        if not record or len(record["assets"]) != len(FILES):
+            raise ValueError(f"Expected the complete asset set on {self.tag}.")
+        check_remote({a["name"]: a for a in record["assets"]}, hashes)
+
+    def stage(self, folder, hashes):
+        record = self.lookup()
+        self.check_tag(record is not None and not record["draft"])
+        if record is None:
+            self.gh("release", "create", self.tag, "--target", self.sha, "--draft",
+                    "--title", f"Halo Reloaded {VERSION}", "--notes", release_notes())
+            record = confirm(lambda: self.lookup(required=True))
+            if not record["draft"]:
+                raise ValueError(f"Cannot find the new {self.tag} draft.")
+        existing = {a["name"]: a for a in record["assets"]}
+        for name, asset in existing.items():
+            if name not in hashes or asset["state"] != "uploaded" or asset["digest"] != "sha256:" + hashes[name]:
+                raise ValueError(f"Conflicting file on {self.tag}: {name}")
+        missing = [folder / name for name in FILES if name not in existing]
+        if record["draft"] and missing:
+            self.gh("release", "upload", self.tag, *missing)
+            confirm(lambda: self.verify_assets(self.lookup(required=True), hashes))
+        else:
+            self.verify_assets(record, hashes)
+
+    def publish(self, hashes):
+        record = self.lookup(required=True)
+        self.verify_assets(record, hashes)
+        self.check_tag(not record["draft"])
+        if record["draft"]:
+            self.gh("release", "edit", self.tag, "--draft=false", "--latest")
+        confirm(lambda: self.check_latest(record["id"], hashes))
+
+    def check_latest(self, identifier, hashes):
+        latest = json.loads(self.gh("api", f"{Channel.api}/latest"))
+        if latest["id"] != identifier or latest["draft"] or latest["prerelease"]:
+            raise ValueError(f"Expected {self.tag} to be the latest release.")
+        self.check_tag(True)
+        self.verify_assets(latest, hashes)
 
 
 def promote(folder, hashes, channel):
@@ -168,6 +269,20 @@ def promote(folder, hashes, channel):
             channel.remove(current[name])
 
 
+def publish(folder, hashes, channel, versioned):
+    # If the feed has switched already, a retry can finish publishing the verified draft.
+    current = channel.current()
+    ready = current is not None and all(current.get(name, {}).get("digest") == "sha256:" + hashes[name]
+                                        for name in FILES)
+    if current is not None and not ready:
+        check_versions(current, channel.read)
+    versioned.stage(folder, hashes)
+    if not ready:
+        promote(folder, hashes, channel)
+    check_remote(channel.current(), hashes)
+    versioned.publish(hashes)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
@@ -179,7 +294,7 @@ def main():
         if (os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("GITHUB_REPOSITORY") != REPO
                 or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"):
             parser.error("Publish through the Halo Reloaded launcher workflow.")
-        promote(args.folder, hashes, Channel())
+        publish(args.folder, hashes, Channel(), VersionedRelease(os.environ["GITHUB_SHA"], Channel.gh))
         print(f"Published Halo Reloaded {VERSION} on all three platforms.")
 
 

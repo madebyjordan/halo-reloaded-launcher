@@ -11,7 +11,7 @@ use the public checksum list on the matching game release.
 
 ## Start
 
-Choose the matching package from [launcher releases](https://github.com/madebyjordan/halo-reloaded-launcher/releases) when available, or [build it locally](#build-and-check) in `out/`. Each package includes the .NET runtime and has a matching `.sha256` file.
+Choose the matching installer from the [latest release](https://github.com/madebyjordan/halo-reloaded-launcher/releases/latest) or [build it locally](#build-and-check) in `out/`. Each installer includes the .NET runtime and has a matching `.sha256` file. The [release history](https://github.com/madebyjordan/halo-reloaded-launcher/releases) lists changes by version.
 
 - **Windows 10 or 11** — Open `HaloReloaded-Setup.exe`.
 - **Mac** — Open `HaloReloaded.dmg`, drag **Halo Reloaded** into Applications and launch it from there. The universal app selects the native game for Apple silicon or Intel.
@@ -255,11 +255,11 @@ For Mac checks, use `--check-mac` and `--check-mac-ui` with the test executable.
 
 Use the [Halo Reloaded launcher workflow](.github/workflows/launcher-release.yml) for every launcher release. It checks out one revision and builds Windows x64, Linux x86-64 and a universal Mac app. Each host runs the launcher tests and the packaged startup check. The Mac job also verifies a copied app update and rollback. Neither the build nor the tests launch a game.
 
-1. Increment `Version` in `HaloReloaded.csproj`. Installed launchers skip the same or older versions. Keep the previous packages for recovery.
+1. Increment `Version` in `HaloReloaded.csproj` and write the player-facing changes in `releases/<version>.md`. The workflow adds download links. Installed launchers skip the same or older versions.
 2. Push the change to `beta` or `main` for an automatic test build, or run **Actions → Halo Reloaded launcher** with **Publish** off. The combined `verified-launcher` artifact contains three installers, three checksums and three update pointers. A dry run uses ad hoc Mac signing and makes no changes to the public feed.
-3. For distribution, configure [Mac signing and notarization](macos/README.md). Run the workflow on the reviewed revision with **Publish** enabled. A failed native build, missing platform, mismatched version, bad digest or signing failure stops publication.
-4. On the first rollout the workflow stages a dedicated `halo-reloaded` prerelease as a draft, verifies all nine files, then publishes it outside **Latest**. Check the public downloads before shipping standalone upgrades through the normal Halo 3 and ODST game releases. Existing unified 1.0.x installations need the one-time upgrade described above.
-5. Subsequent runs stage replacement assets under temporary names and verify GitHub's digests before changing the public filenames. The three `.update` files change last. If promotion fails, the workflow attempts to restore the prior files. Inspect the release before retrying an interrupted workflow.
+3. Run the workflow on the tested commit with **Publish** enabled. For [Mac signing and notarization in CI](macos/README.md), leave the DMG hash blank. If you signed and notarised on a Mac, upload the verified DMG, checksum and update file to a draft named `launcher-stage-<version>` targeting that exact commit. Supply the signed DMG’s SHA-256 when dispatching the workflow. The workflow checks the draft, commit, digest and final package set.
+4. The workflow creates a draft for `v<version>` at the build commit and verifies all nine files. It then updates the fixed `halo-reloaded` prerelease for installed launchers, switching the three `.update` files last. Once the feed matches, it publishes the versioned release as **Latest**. Check the public installers and the update links.
+5. A retry with the same commit and identical files can finish an incomplete draft. A conflicting tag or file stops publication. Keep published versions intact and use a new version for any replacement build.
 
 From 1.4.0, the launcher checks the `halo-reloaded` tag in [this repository](https://github.com/madebyjordan/halo-reloaded-launcher/releases). Keep the prerelease editable. The fixed names are `HaloReloaded-Setup.exe`, `HaloReloaded-Linux-x86_64.run` and `HaloReloaded.dmg`, each with a `.sha256` and an ASCII `.update` containing the version, byte count and lowercase SHA-256 on one line.
 

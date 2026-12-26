@@ -63,6 +63,49 @@ class FakeChannel:
             self.names.append(name)
 
 
+class FakeReleases:
+    """The versioned release and Git tag have separate lifetimes."""
+    def __init__(self):
+        self.tag = "v" + release.VERSION
+        self.ref = self.record = None
+        self.uploads = []
+        self.fail_upload = self.fail_publish = False
+
+    def gh(self, *args):
+        if args[:2] == ("api", "--paginate"):
+            assert self.tag in args[-1]
+            return "77" if self.record else ""
+        if args[0] == "api" and "matching-refs" in args[1]:
+            return json.dumps([] if not self.ref else [
+                dict(ref="refs/tags/" + self.tag, object=dict(type="commit", sha=self.ref))])
+        if args == ("api", release.Channel.api + "/77"):
+            return json.dumps(self.record)
+        if args == ("api", release.Channel.api + "/latest"):
+            assert not self.record["draft"]
+            return json.dumps(self.record)
+        if args[:3] == ("release", "create", self.tag):
+            assert self.record is None and "--draft" in args and "--prerelease" not in args
+            assert f"/download/{self.tag}/HaloReloaded.dmg" in args[args.index("--notes") + 1]
+            self.record = dict(id=77, tag_name=self.tag, target_commitish=args[args.index("--target") + 1],
+                               prerelease=False, draft=True, assets=[])
+        elif args[:3] == ("release", "upload", self.tag):
+            assert self.record["draft"]
+            for path in args[3:]:
+                assert path.name not in self.uploads
+                self.uploads.append(path.name)
+                self.record["assets"].append(dict(name=path.name, state="uploaded", digest="sha256:" + release.digest(path)))
+                if self.fail_upload:
+                    raise OSError("upload interrupted")
+        elif args == ("release", "edit", self.tag, "--draft=false", "--latest"):
+            assert self.record["draft"]
+            if self.fail_publish:
+                raise OSError("activation interrupted")
+            self.record["draft"] = False
+            self.ref = self.record["target_commitish"]
+        else:
+            raise AssertionError(args)
+
+
 class ReleaseSetTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -73,6 +116,8 @@ class ReleaseSetTests(unittest.TestCase):
         self.channel.upload([self.root / name for name in release.FILES])
         self.write(release.VERSION)
         self.hashes = release.verify(self.root)
+        self.github = FakeReleases()
+        self.stable = release.VersionedRelease("a" * 40, self.github.gh)
 
     def write(self, version):
         for name in release.PACKAGES:
@@ -84,6 +129,106 @@ class ReleaseSetTests(unittest.TestCase):
 
     def promote(self):
         release.promote(self.root, self.hashes, self.channel)
+
+    def publish(self):
+        release.publish(self.root, self.hashes, self.channel, self.stable)
+
+    def test_latest_matches_update_feed_and_retry_leaves_both_untouched(self):
+        self.publish()
+        self.assertEqual(self.github.ref, "a" * 40)
+        self.assertFalse(self.github.record["draft"])
+        self.assertEqual(set(self.github.uploads), set(release.FILES))
+        release.check_remote(self.channel.current(), self.hashes)
+        before = self.live()
+        self.publish()
+        self.assertEqual(before, self.live())
+
+    def test_incomplete_draft_resumes_before_switching_feed(self):
+        before = self.live()
+        self.github.fail_upload = True
+        with self.assertRaises(OSError):
+            self.publish()
+        self.assertTrue(self.github.record["draft"])
+        self.assertEqual(before, self.live())
+        self.github.fail_upload = False
+        self.publish()
+        self.assertEqual(self.github.uploads, list(release.FILES))
+
+    @patch.object(release.time, "sleep")
+    def test_github_visibility_delay_retries_only_reads(self, sleep):
+        hidden = {"draft", "assets", "latest"}
+
+        def delayed(*args):
+            record = self.github.record
+            if record and args[:2] == ("api", "--paginate") and "draft" in hidden:
+                hidden.remove("draft")
+                return ""
+            if self.github.uploads and args == ("api", release.Channel.api + "/77") and "assets" in hidden:
+                hidden.remove("assets")
+                return json.dumps(dict(record, assets=[]))
+            if args == ("api", release.Channel.api + "/latest") and "latest" in hidden:
+                hidden.remove("latest")
+                raise subprocess.CalledProcessError(1, args)
+            return self.github.gh(*args)
+
+        self.stable.gh = delayed
+        self.publish()
+        self.assertFalse(hidden)
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(self.github.uploads, list(release.FILES))
+
+    def test_older_version_cannot_become_latest(self):
+        self.write("99999.0.0")
+        self.channel = FakeChannel()
+        self.channel.upload([self.root / name for name in release.FILES])
+        self.write(release.VERSION)
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.assertIsNone(self.github.record)
+
+    def test_failed_feed_keeps_version_private(self):
+        before = self.live()
+        self.channel.fail_on = release.POINTERS[-1]
+        with self.assertRaises(OSError):
+            self.publish()
+        self.assertEqual(before, self.live())
+        self.assertTrue(self.github.record["draft"])
+        self.publish()
+        self.assertFalse(self.github.record["draft"])
+
+    def test_can_archive_active_feed_without_changing_it(self):
+        self.promote()
+        before = self.live()
+        self.github.fail_publish = True
+        with self.assertRaises(OSError):
+            self.publish()
+        self.github.fail_publish = False
+        self.publish()
+        self.assertEqual(before, self.live())
+        self.assertEqual(self.github.uploads, list(release.FILES))
+
+    def test_conflicting_tag_or_draft_never_changes_feed(self):
+        before = self.live()
+        self.github.ref = "b" * 40
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.assertIsNone(self.github.record)
+        self.github.ref = None
+        self.stable.stage(self.root, self.hashes)
+        self.github.record["assets"][0]["digest"] = "sha256:" + "0" * 64
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.assertEqual(before, self.live())
+        self.assertTrue(self.github.record["draft"])
+
+    def test_never_repair_or_retag_a_published_version(self):
+        self.publish()
+        before = self.live()
+        self.github.record["assets"].pop()
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.assertEqual(before, self.live())
+        self.assertEqual(self.github.uploads, list(release.FILES))
 
     def live(self):
         return {name: self.channel.assets[name]["id"] for name in release.FILES}

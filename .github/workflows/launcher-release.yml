@@ -7,9 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Sign and notarize the Mac app, then publish all three launcher updates
+        description: Publish a versioned release and update all three launcher downloads
         type: boolean
         default: false
+      signed_mac_sha256:
+        description: SHA-256 of the notarised DMG in the matching staging draft (leave blank to sign in CI)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -83,13 +87,13 @@ jobs:
       - run: brew install librsvg
       - name: Build both architectures and verify the packaged app and rollback
         env:
-          DISTRIBUTE: ${{ inputs.publish && 'true' || 'false' }}
-          SIGN_IDENTITY: ${{ inputs.publish && vars.MACOS_SIGN_IDENTITY || '' }}
-          MAC_CERTIFICATE_P12_BASE64: ${{ inputs.publish && secrets.MAC_CERTIFICATE_P12_BASE64 || '' }}
-          MAC_CERTIFICATE_PASSWORD: ${{ inputs.publish && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
-          MAC_NOTARY_KEY_BASE64: ${{ inputs.publish && secrets.MAC_NOTARY_KEY_BASE64 || '' }}
-          MAC_NOTARY_KEY_ID: ${{ inputs.publish && secrets.MAC_NOTARY_KEY_ID || '' }}
-          MAC_NOTARY_ISSUER_ID: ${{ inputs.publish && secrets.MAC_NOTARY_ISSUER_ID || '' }}
+          DISTRIBUTE: ${{ inputs.publish && !inputs.signed_mac_sha256 && 'true' || 'false' }}
+          SIGN_IDENTITY: ${{ inputs.publish && !inputs.signed_mac_sha256 && vars.MACOS_SIGN_IDENTITY || '' }}
+          MAC_CERTIFICATE_P12_BASE64: ${{ inputs.publish && !inputs.signed_mac_sha256 && secrets.MAC_CERTIFICATE_P12_BASE64 || '' }}
+          MAC_CERTIFICATE_PASSWORD: ${{ inputs.publish && !inputs.signed_mac_sha256 && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
+          MAC_NOTARY_KEY_BASE64: ${{ inputs.publish && !inputs.signed_mac_sha256 && secrets.MAC_NOTARY_KEY_BASE64 || '' }}
+          MAC_NOTARY_KEY_ID: ${{ inputs.publish && !inputs.signed_mac_sha256 && secrets.MAC_NOTARY_KEY_ID || '' }}
+          MAC_NOTARY_ISSUER_ID: ${{ inputs.publish && !inputs.signed_mac_sha256 && secrets.MAC_NOTARY_ISSUER_ID || '' }}
         run: bash macos/ci.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -138,7 +142,21 @@ jobs:
         with:
           name: verified-launcher
           path: packages
-      - name: Verify and publish the complete launcher release
+      - name: Use the independently notarised Mac package for this commit
+        if: inputs.signed_mac_sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_MAC_SHA256: ${{ inputs.signed_mac_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$SIGNED_MAC_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          tag="launcher-stage-$(python3 -B -c 'from publish import VERSION; print(VERSION)')"
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          gh release download "$tag" --pattern 'HaloReloaded.dmg*' --dir signed
+          echo "$SIGNED_MAC_SHA256  signed/HaloReloaded.dmg" | sha256sum -c -
+          cp signed/HaloReloaded.dmg{,.sha256,.update} packages/
+      - name: Publish the versioned release and the launcher update feed
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B release_set.py packages --publish
