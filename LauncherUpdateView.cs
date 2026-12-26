@@ -14,7 +14,7 @@ internal sealed partial class LauncherWindow
     private void OfferLauncherInstall()
     {
         var panel = Panel("Update Halo Reloaded?",
-            $"Install v{LauncherRelease.Current} for this user. Your games, profiles, settings and saves stay in place. " +
+            $"Install v{LauncherRelease.Display} for this user. Your games, profiles, settings and saves stay in place. " +
             "The installed launcher can keep itself up to date. You can turn this off in Menu > General.");
         panel.Children.Add(Row("Update installed launcher", () =>
         {
@@ -42,7 +42,7 @@ internal sealed partial class LauncherWindow
     {
         if (updater == null)
         {
-            var info = Panel("Launcher updates", $"Halo Reloaded v{LauncherRelease.Current}\n" +
+            var info = Panel("Launcher updates", $"Halo Reloaded v{LauncherRelease.Display}\n" +
                 (engine.Store.IsMac ? "Open the launcher from Applications to enable updates." :
                  "Open the installed launcher from your applications menu to enable updates."));
             info.Children.Add(Row("View releases", () => OpenProject("/releases"), true));
@@ -51,7 +51,7 @@ internal sealed partial class LauncherWindow
             ShowModal(info);
             return;
         }
-        var panel = Panel("Launcher updates", $"Halo Reloaded v{LauncherRelease.Current}\n" +
+        var panel = Panel("Launcher updates", $"Halo Reloaded v{LauncherRelease.Display}\n" +
             "Automatic updates check your games and download launcher updates. The launcher updates on exit. You choose when to install game updates.");
         var status = Info(State.Offline ? "Go online to check for launcher updates." : launcherMessage);
         panel.Children.Add(status);

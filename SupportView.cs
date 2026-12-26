@@ -13,7 +13,7 @@ internal sealed partial class LauncherWindow
 
     private string SupportDetails(string? problem = null)
     {
-        var text = new StringBuilder($"Halo Reloaded v{LauncherRelease.Current} ({engine.Store.Platform})\n");
+        var text = new StringBuilder($"Halo Reloaded v{LauncherRelease.Display} ({engine.Store.Platform})\n");
         foreach (var t in engine.Store.Titles)
         {
             var slot = State[t];

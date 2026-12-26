@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>1.5.5</Version>
+    <InformationalVersion Condition="'$(Configuration)' == 'Debug'">$(Version)-dev</InformationalVersion>
     <Product>Halo Reloaded</Product>
     <Company>Halo Reloaded</Company>
     <ApplicationIcon>Art/HaloReloaded.ico</ApplicationIcon>

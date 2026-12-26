@@ -80,7 +80,7 @@ internal sealed partial class LauncherWindow
         }
 
         canvas.At(TextButton("GitHub", () => OpenProject(), Accent), 30, 621);
-        var version = TextButton($"Launcher v{LauncherRelease.Current}", ShowLauncherUpdates, Accent);
+        var version = TextButton($"Launcher v{LauncherRelease.Display}", ShowLauncherUpdates, Accent);
         ToolTip.SetTip(version, "Launcher updates");
         canvas.At(version, 30, 663);
         switch (page)
@@ -259,7 +259,7 @@ internal sealed partial class LauncherWindow
         }, () =>
         {
             string mode = State.Offline ? "Offline" : "Online mode";
-            var panel = Panel("Troubleshooting", $"Halo Reloaded v{LauncherRelease.Current}   ·   {engine.Store.Platform}   ·   {mode}");
+            var panel = Panel("Troubleshooting", $"Halo Reloaded v{LauncherRelease.Display}   ·   {engine.Store.Platform}   ·   {mode}");
             var summary = new List<string>();
             foreach (var title in engine.Store.Titles)
             {

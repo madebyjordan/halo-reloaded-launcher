@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,6 +13,9 @@ namespace HaloReloaded;
 internal sealed record LauncherRelease(Version Version, long Size, string Sha256)
 {
     public static readonly Version Current = new(typeof(Program).Assembly.GetName().Version!.ToString(3));
+    // Show the development suffix, but keep package and update checks strictly numeric.
+    internal static readonly string Display = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+        ?.InformationalVersion.Split('+')[0] ?? Current.ToString();
     internal const string Project = "https://github.com/madebyjordan/halo-reloaded-launcher";
     internal const string Channel = Project + "/releases/download/halo-reloaded/";
     internal static string Url(bool windows) => Channel + (windows ? Target.Windows : Target.Linux).LauncherAsset();
