@@ -84,7 +84,7 @@ internal sealed partial class GameLibrary
     }
 
     // Brings the selected profile up to date, or leaves it as it is: a sync that cannot finish is made up for by the next.
-    // True when files here changed.
+    // True when local files or the displayed score changed.
     public Task<bool> Sync(CancellationToken token, TimeSpan? limit = null)
     {
         syncing?.Cancel();
@@ -164,50 +164,73 @@ internal sealed partial class GameLibrary
     private async Task<bool> SyncOne(PlayerProfiles profiles, AccountSignIn signIn, SyncItem item, ServerCopy? theirs,
         bool share, CancellationToken token)
     {
-        var last = State.Accounts[profiles.Name].Items.GetValueOrDefault(item.Name);
+        var snapshot = State;
+        var last = snapshot.Accounts[profiles.Name].Items.GetValueOrDefault(item.Name);
         bool had = last is { Hash.Length: > 0 };
         if (await Task.Run(() => item.Read(profiles.Halo3, had), token) is not { } mine) return false;
         bool missing = mine.Files.Count == 0 && !mine.Gone;
         bool changed = last != null && !missing && mine.Files.Hash != last.Hash;
+        // Older links have no score hash. Publish the first known score even when the
+        // settings never changed. A new achievement must not make old controls win.
+        var score = item is SettingsItem
+            ? await Task.Run(() => Gamerscore.Read(Store, snapshot, profiles), token) : null;
+        bool scoreChanged = score?.SyncHash != last?.ScoreHash;
 
-        // The account has no copy, so this machine's is left alone until it next changes.
+        // Without a server copy, share on approval or on the next local change.
         if (theirs == null || last == null && theirs.Deleted)
         {
             long now = theirs?.Version ?? 0;
-            if (changed || share && !missing)
-                now = await Accounts!.Upload(signIn.Token, item.Name, now, mine.Age, mine.Files.Zip(), token);
+            if (changed || share && !missing || scoreChanged && score?.Total != null)
+                now = await Accounts!.Upload(signIn.Token, item.Name, now, mine.Age, mine.Files.Zip(score), token);
             else if (last != null) return false;
-            Remember(profiles.Name, item, now, mine.Files);
-            return false;
+            return Remember(profiles.Name, item, now, mine.Files, score);
         }
 
         bool moved = last == null || theirs.Version != last.Version;
-        if (!changed && !moved && !(missing && had)) return false;
+        if (!changed && !moved && !scoreChanged && !(missing && had)) return false;
         bool later = changed && (!moved || mine.Age < theirs.Age);
         long version = theirs.Version;
         var next = mine.Files;
         SyncFiles? copy = null;
+        var publish = score;
+        bool added = false;
         if (!later || item.Combines)
         {
             (version, var data) = await Accounts!.Download(signIn.Token, item.Name, token);
             if (version != theirs.Version) throw new AccountException(HttpStatusCode.Conflict, "The account has just changed.");
-            copy = SyncFiles.Unzip(data);
+            copy = SyncFiles.Unzip(data, item is SettingsItem, out var received);
+            // A score-only upload also advances the server version. If the settings
+            // themselves didn't move, there is no competing change to resolve by time.
+            if (item is SettingsItem && !missing && (copy.Count == 0 || changed && copy.Hash == last?.Hash))
+                later = true;
             if ((later ? item.Combine(mine.Files, copy) : item.Combine(copy, mine.Files)) is not { } combined) return false;
             next = combined;
+            if (score != null)
+            {
+                // Both sides keep their existing values for known IDs. A different local
+                // points table cannot cause the same unlock to be sent back and forth.
+                var remote = received ?? Gamerscore.Empty;
+                publish = remote.Import(score);
+                added = !publish.Same(remote);
+                score = score.Import(remote);
+            }
         }
-        if (copy == null || next.Hash != copy.Hash)
-            version = await Accounts!.Upload(signIn.Token, item.Name, version, later ? mine.Age : theirs.Age, next.Zip(), token);
+        if (copy == null || next.Hash != copy.Hash || added)
+            version = await Accounts!.Upload(signIn.Token, item.Name, version, later ? mine.Age : theirs.Age, next.Zip(publish), token);
         bool replace = next.Hash != mine.Files.Hash;
         if (replace) await Replace(profiles, item, mine.Files, next, last == null, token);
-        Remember(profiles.Name, item, version, next);
-        return replace;
+        bool scoresUpdated = Remember(profiles.Name, item, version, next, score);
+        return replace || scoresUpdated;
     }
 
-    private void Remember(string name, SyncItem item, long version, SyncFiles files)
+    private bool Remember(string name, SyncItem item, long version, SyncFiles files, Gamerscore? score = null)
     {
         var account = State.Accounts[name];
-        account = account with { Items = new(account.Items) { [item.Name] = new(version, files.Hash) } };
-        Store.Save(State with { Accounts = new(State.Accounts) { [name] = account } });
+        account = account with { Items = new(account.Items) { [item.Name] = new(version, files.Hash, score?.SyncHash) } };
+        var next = score == null ? State : State.WithScore(name, score.Import(State.Score(name)));
+        bool changed = next != State;
+        Store.Save(next with { Accounts = new(next.Accounts) { [name] = account } });
+        return changed;
     }
 
     private async Task Replace(PlayerProfiles profiles, SyncItem item, SyncFiles mine, SyncFiles next, bool first,

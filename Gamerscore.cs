@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace HaloReloaded;
 
 // Display data only. An achievement is identified by both its title and its ID.
@@ -18,6 +20,12 @@ internal sealed record Gamerscore(Dictionary<int, int>? Halo3 = null, Dictionary
     internal bool Valid => ValidEntries(Halo3) && ValidEntries(Odst);
     private static bool ValidEntries(Dictionary<int, int>? entries) => entries == null ||
         entries.Count <= 128 && entries.All(e => e.Key is >= 1 and <= 255 && e.Value is >= 0 and <= 1000);
+
+    // The order in which two devices earned or imported the same IDs can differ.
+    internal string? SyncHash => Total == null ? null : ProfileFiles.DigestText(JsonSerializer.Serialize(new
+    {
+        Halo3 = Halo3?.OrderBy(p => p.Key), Odst = Odst?.OrderBy(p => p.Key)
+    }));
 
     private static Dictionary<int, int>? Combine(Dictionary<int, int>? known, Dictionary<int, int>? extra)
     {

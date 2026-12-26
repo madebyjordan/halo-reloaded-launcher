@@ -23,6 +23,7 @@ internal sealed partial class LauncherWindow
         bool changed = await engine.Sync(lifetime.Token);
         if (closing || operation == null && !launching && Unfinished() || !changed) return;
         records.Clear();
+        profileScores.Clear();
         profileHealth = null;
         if (operation == null && !launching && modal == null) Draw();
         ReadPlayers();
@@ -274,6 +275,7 @@ internal sealed partial class LauncherWindow
             }
             if (closing) return;
             if (Unfinished()) return;
+            profileScores.Clear();
             if (failure == null && !cancel.IsCancellationRequested && signingIn != null)
             {
                 OpenPage(Page.Library);

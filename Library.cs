@@ -52,7 +52,7 @@ internal sealed record Slot(Installation? Install = null, bool Beta = false, lon
     [JsonIgnore] public string Branch => Beta ? "Beta" : "Stable";
     public string[] UpdateHistory { get; init; } = [];
 }
-internal sealed record SyncedItem(long Version, string Hash);
+internal sealed record SyncedItem(long Version, string Hash, string? ScoreHash = null);
 internal sealed record SyncedAccount(string Xuid)
 {
     public Dictionary<string, SyncedItem> Items { get; init; } = [];

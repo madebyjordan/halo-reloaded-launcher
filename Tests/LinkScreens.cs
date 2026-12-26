@@ -16,6 +16,7 @@ internal static partial class Tests
     {
         using var temp = new Temporary();
         var (server, player, a, b) = Pair(temp, link: false, other: Target.Linux);
+        FourAchievements(a);
         foreach (var machine in new[] { a, b })
         {
             Fixtures.Write(machine.Home, "game");
@@ -97,6 +98,9 @@ internal static partial class Tests
         }
         Until(pc, () => server.Count("GET /account/v1/devices") == 1, "the machine list is not asked for");
         Refresh(pc);
+#if DEBUG
+        Check(Texts(pc).Contains($"Launcher v{LauncherRelease.Current}-dev"), "debug launchers show the development suffix");
+#endif
         Check(Texts(pc).Contains("Your devices") && !Texts(pc).Any(t => t.Contains("local network") || t == "Windows PC") &&
             Find(pc, "Remove") == null, "one machine: no list and no description");
         Frame(pc, "profiles");
@@ -161,6 +165,7 @@ internal static partial class Tests
         Check(Texts(pc).Contains("Windows PC") && Texts(pc).Contains("Linux PC") && Find(linux, "Remove") == null,
             "named by kind, with Remove only where it is allowed");
         Check(b.App.Profiles.Name == Pilot && b.Look == 1 && Texts(linux).Contains(Pilot), "the account is ready to play on the new machine");
+        Until(linux, () => Texts(linux).Count(t => t == "70") >= 2, "70G in both the header and profile list before Play");
         Frame(pc, "devices-first");
         Frame(linux, "devices-new");
         player.Platform = null;

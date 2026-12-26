@@ -19,7 +19,7 @@ internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total 
     }
 
     public static PlayerRecord Read(Title title, GameProfile player,
-        Dictionary<string, Dictionary<int, int>?>? tables = null)
+        Dictionary<string, Dictionary<int, int>?>? tables = null, Gamerscore? display = null)
     {
         Dictionary<int, int>? Table(string path)
         {
@@ -32,9 +32,14 @@ internal sealed record PlayerRecord(string Name, int? Earned = null, int? Total 
         {
             string file = title == Title.Halo3 ? Path.Combine(paths.Profiles, id, "achievements.bin")
                 : Path.Combine(paths.Profiles, id, title.TitleId, "achievements.bin");
-            if (!File.Exists(file) || new FileInfo(file).Length > 24 + 128 * 16) return new(name);
-            var earned = EarnedIds(File.ReadAllBytes(file));
-            if (earned == null) return new(name);
+            // Only the dashboard includes linked achievements. Backups, health checks and
+            // the sync reader must continue to see the actual local record.
+            var linked = title == Title.Halo3 ? display?.Halo3 : display?.Odst;
+            var earned = File.Exists(file) && new FileInfo(file).Length <= 24 + 128 * 16
+                ? EarnedIds(File.ReadAllBytes(file)) : null;
+            if (earned == null && linked == null) return new(name);
+            earned ??= [];
+            if (linked != null) earned.UnionWith(linked.Keys);
             var table = title == Title.Halo3 ? Table(Catalogue(paths.Dlc)) : null;
             table ??= Table(Path.Combine(paths.Data, "default.pe"));
             if (table == null || !earned.All(table.ContainsKey)) return new(name, earned.Count);

@@ -108,6 +108,7 @@ internal static partial class Tests
         await DashboardProfiles();
         SettingsRecord();
         LinkingFirstTime();
+        LinkedGamerscore();
         SyncEitherWay();
         SyncInterrupted();
         SyncBackups();
@@ -255,6 +256,83 @@ internal static partial class Tests
         Fails<InvalidDataException>(() => SyncFiles.Unzip(new SyncFiles { ["content/00000001/../x/y"] = [1] }.Zip()),
             "a file outside the profile is refused");
         Fails<InvalidDataException>(() => SyncFiles.Unzip([1, 2, 3]), "a damaged download is refused");
+    }
+
+    // A native achievement record and matching local points table. No game process or service record.
+    private static void FourAchievements(Computer machine)
+    {
+        var player = machine.Player;
+        string file = ProfileFiles.Target(Title.Halo3, player, "profile/achievements.bin");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        var data = new byte[24 + 4 * 16];
+        "H3AC"u8.CopyTo(data);
+        data[4] = 1; data[8] = 4; data[12] = 64;
+        var table = new byte[14 + 4 * 36];
+        "XACH"u8.CopyTo(table);
+        table[13] = 4;
+        for (int i = 0; i < 4; i++)
+        {
+            data[24 + 16 * i] = table[15 + 36 * i] = (byte)(i + 6);
+            data[30 + 16 * i] = 2;
+            table[27 + 36 * i] = (byte)(i == 0 ? 10 : 20);
+        }
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(16), ProfileFiles.Fnv(data.AsSpan(24)));
+        File.WriteAllBytes(file, data);
+        File.WriteAllBytes(Path.Combine(player.Paths.Data, "default.pe"), table);
+    }
+
+    private static void LinkedGamerscore()
+    {
+        using var temp = new Temporary();
+        var server = new StandIn();
+        var account = server.Register(PilotXuid, Pilot, PilotToken);
+        var mac = new Computer(temp, server, "Mac", Target.MacArm64).Open();
+        var pc = new Computer(temp, server, "Windows").Open();
+        mac.App.SelectProfile(Pilot);
+        SignedIn(mac.App, PilotXuid, Pilot, PilotToken);
+        mac.Played(3, 200, (40, 1));
+        FourAchievements(mac);
+        LinkDevices(mac, pc);
+        Gamerscore Score(Computer machine) => machine.App.State.Score(Pilot);
+        Check(Score(pc) is { Halo3.Count: 4, Total: 70 } && pc.Look == 3 && pc.Earned(40) == 1,
+            "a new Windows profile gets the Mac's 70G at link, before installing or starting Halo 3");
+        Check(!File.Exists(ProfileFiles.Target(Title.Halo3, pc.Player, "profile/achievements.bin")) &&
+            PlayerRecord.Read(Title.Halo3, pc.Player).Earned == null &&
+            PlayerRecord.Read(Title.Halo3, pc.Player, display: Score(pc)).Earned == 4,
+            "displaying achievements never creates native unlocks");
+        Check(Score(pc.Open()).Total == 70 && !pc.Sync(), "reopening keeps the score without another transfer");
+        long age = account.Saves["settings"].Changed;
+        var odst = pc.App.Profiles.Odst;
+        Directory.CreateDirectory(odst.Paths.Data);
+        EarnAchievement(Title.Odst, odst.Paths, odst.Xuid);
+        Check(pc.Sync() && mac.Sync() && Score(mac) is { Total: 90, Odst.Count: 1 } &&
+            !Directory.Exists(mac.App.Store.SharedProfiles), "ODST points reach Mac without ODST files");
+        Check(account.Saves["settings"].Changed == age && !pc.Sync() && !mac.Sync(),
+            "a score change alone does not change the controls timestamp or bounce between devices");
+        pc.App.Store.Save(pc.App.State.WithScore(Pilot, Score(pc).Import(new(null, new() { [3] = 5 }))));
+        pc.Sync();
+        mac.Played(9, 500);
+        mac.Sync();
+        Check(mac.Look == 9 && Score(mac).Total == 95 && pc.Sync() && pc.Look == 9,
+            "a score-only update cannot roll back a settings change, even when the clocks disagree");
+        using var upgrade = new Temporary();
+        var (old, owner, source, destination) = Pair(upgrade);
+        long before = old.Version(owner);
+        FourAchievements(source);
+        source.Sync();
+        Check(old.Version(owner) > before && destination.Sync() && Score(destination).Total == 70,
+            "an existing settings-only link fills in the score without relinking or changing settings");
+        destination.App.Store.Save(destination.App.State.WithScore(Pilot, Gamerscore.Empty));
+        Check(destination.Sync() && Score(destination).Total == 70, "a lost score cache is restored");
+        var invalid = new SyncFiles().Zip(new Gamerscore(new() { [3] = 1001 }));
+        Fails<InvalidDataException>(() => SyncFiles.Unzip(invalid, true, out _), "invalid points stay out of the library");
+        Fails<InvalidDataException>(() => SyncFiles.Unzip(invalid), "score metadata cannot be unpacked as a game file");
+        using var empty = new Temporary();
+        var (_, _, only, receiver) = Pair(empty, link: false);
+        File.Delete(only.SettingsFile);
+        FourAchievements(only);
+        LinkDevices(only, receiver);
+        Check(Score(receiver).Total == 70 && !File.Exists(receiver.SettingsFile), "score sync needs no campaign file");
     }
 
     private static void LinkingFirstTime()
@@ -579,7 +657,7 @@ internal static partial class Tests
             a.Sync();
             using (Hold(b.SettingsFile))
                 for (int i = 0; i < 4; i++) Check(!b.Sync() && b.Look == old && !recovery.Interrupted, "settings that cannot be replaced stay");
-            Check(Count(kind) == before + 1, $"every try has the same backup: {Count(kind) - before}");
+            Check(Count(kind) == before + 1, $"every try has the same {kind} backup: {Count(kind) - before}");
             Check(b.Sync() && b.Look == look && Count(kind) == before + 1, "and so has the one that works");
         }
 

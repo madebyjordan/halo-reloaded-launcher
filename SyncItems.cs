@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Text.Json;
 
 namespace HaloReloaded;
 
@@ -12,21 +13,33 @@ internal sealed class SyncFiles : SortedDictionary<string, byte[]>
     internal string Hash => Count == 0 ? "" : ProfileFiles.DigestText(string.Concat(this.Select(f =>
         f.Key + "|" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(f.Value)) + "\n")));
 
-    internal byte[] Zip()
+    // Account display data travels alongside settings, never as a file for the game.
+    private const string ScoreEntry = "gamerscore.json";
+    internal byte[] Zip(Gamerscore? score = null)
     {
-        if (Count == 0) return [];
+        if (Count == 0 && score?.Total == null) return [];
         using var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, true))
+        {
             foreach (var (name, data) in this)
             {
                 using var entry = zip.CreateEntry(name).Open();
                 entry.Write(data);
             }
+            if (score?.Total != null)
+            {
+                using var entry = zip.CreateEntry(ScoreEntry).Open();
+                JsonSerializer.Serialize(entry, score);
+            }
+        }
         return output.ToArray();
     }
 
-    internal static SyncFiles Unzip(byte[] data)
+    internal static SyncFiles Unzip(byte[] data) => Unzip(data, false, out _);
+
+    internal static SyncFiles Unzip(byte[] data, bool settings, out Gamerscore? score)
     {
+        score = null;
         var files = new SyncFiles();
         if (data.Length == 0) return files;
         using var zip = new ZipArchive(new MemoryStream(data), ZipArchiveMode.Read);
@@ -34,13 +47,21 @@ internal sealed class SyncFiles : SortedDictionary<string, byte[]>
         if (zip.Entries.Count > 16) throw new InvalidDataException("Unexpected files.");
         foreach (var entry in zip.Entries)
         {
-            if (!ProfileFiles.Allowed(entry.FullName) || (total += entry.Length) > 64 << 20)
+            bool points = settings && entry.FullName == ScoreEntry;
+            if (points ? score != null || entry.Length > 4096 :
+                !ProfileFiles.Allowed(entry.FullName) || (total += entry.Length) > 64 << 20)
                 throw new InvalidDataException("Unexpected files.");
             var bytes = new byte[(int)entry.Length];
             using var input = entry.Open();
             input.ReadExactly(bytes);
             if (input.ReadByte() != -1) throw new InvalidDataException("Unexpected files.");
-            files.Add(entry.FullName, bytes);
+            if (!points) files.Add(entry.FullName, bytes);
+            else
+            {
+                try { score = JsonSerializer.Deserialize<Gamerscore>(bytes); }
+                catch (JsonException) { throw new InvalidDataException("Invalid gamerscore."); }
+                if (score is not { Valid: true }) throw new InvalidDataException("Invalid gamerscore.");
+            }
         }
         return files;
     }

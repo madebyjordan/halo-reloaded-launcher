@@ -185,11 +185,13 @@ internal sealed partial class LauncherWindow : Window
     {
         var snapshot = State;
         var profiles = engine.Profiles;
+        var display = snapshot.Accounts.ContainsKey(profiles.Name) ? snapshot.Score(profiles.Name) : null;
         Run(async () =>
         {
             var results = await Task.Run(() => engine.Store.Titles.ToDictionary(
-                t => t.Id, t => PlayerRecord.Read(t, profiles[t])));
-            if (closing || !ReferenceEquals(profiles, engine.Profiles)) return;
+                t => t.Id, t => PlayerRecord.Read(t, profiles[t], display: display)));
+            if (closing || !ReferenceEquals(profiles, engine.Profiles) ||
+                !snapshot.Score(profiles.Name).Same(State.Score(profiles.Name))) return;
             foreach (var t in engine.Store.Titles)
                 if (State[t].Install == snapshot[t].Install) records[t.Id] = results[t.Id];
             if (operation == null && (modal == null || refreshBehindDialog) && !launching) Draw();

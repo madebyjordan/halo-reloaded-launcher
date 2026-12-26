@@ -137,7 +137,9 @@ Playing never waits more than five seconds for the server. Without a connection 
 
 ### Account gamerscore
 
-The launcher shows the combined gamerscore for each gamertag, including points earned in games that are uninstalled or unavailable on this device. Select **Edit** for a breakdown by game. Each achievement counts once per game, even after repeated imports. The number of achievements earned and completion percentage on a game’s page still come from that game’s local files.
+When you link devices, the launcher combines the achievements and points it knows about for each game. You can see your gamerscore before you install or launch a game, including points from ODST on a Mac. Each achievement counts once per game. Select **Edit** for a breakdown.
+
+If your devices are already linked, open the updated launcher with your profile selected on the device that has your progress, then open it on the other device. You can keep your existing link. The dashboard includes linked achievements and shows completion when it has the game’s achievement list. The launcher leaves in-game achievement files alone. Halo 3 restores its own unlocks when you sign in to the game.
 
 Older `.haloprofile` files still import. Files with gamerscore data need a current launcher.
 

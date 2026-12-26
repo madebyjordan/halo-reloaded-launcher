@@ -78,10 +78,12 @@ internal static partial class Tests
                 Check(b.App.SignIn == null && !b.App.Profiles.Names.Contains(Pilot), "a second device is directed to recovery");
             }
             a.Played(1, 1000, (40, 1));
+            FourAchievements(a);
             b.App.SelectProfile(Pilot);
             b.Played(5, 0, (42, 4));
             LinkDevices(a, b);
             Check(b.Look == 1 && b.Earned(40) == 1 && b.Earned(42) == 4 && b.App.SignIn!.Xuid == xuid, "the first link");
+            Check(b.App.State.Score(Pilot).Total == 70, "the existing server carries account gamerscore at first link");
             Check(a.Sync() && a.Look == 1 && a.Earned(42) == 4, "the added mission reaches the first machine");
             var machines = (await a.App.Devices(limit.Token))!.Machines;
             Check(machines.Select(m => m.Platform).SequenceEqual(["windows", "mac"]) && machines[0].You && machines[1].CanRemove &&

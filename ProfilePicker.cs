@@ -221,5 +221,6 @@ internal sealed partial class LauncherWindow
         OpenPage(Page.Library);
         ReadPlayers();
         CheckProfileHealth();
+        SyncProfile();
     }
 }
