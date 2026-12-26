@@ -657,6 +657,20 @@ internal static partial class Tests
             a.Sync();
             using (Hold(b.SettingsFile))
                 for (int i = 0; i < 4; i++) Check(!b.Sync() && b.Look == old && !recovery.Interrupted, "settings that cannot be replaced stay");
+            // A read-only Unix directory is caught by CheckPath before preparing a backup.
+            // A Windows sharing violation only happens when replacing the file, after backup.
+            Check(Count(kind) == before + (OperatingSystem.IsWindows() ? 1 : 0), $"{kind} stops at the host's write check");
+
+            // Also fail after preparing the backup on every OS. The journal must be
+            // written before any player file changes, even if its name is occupied.
+            string pending = Path.Combine(b.App.Store.RecoveryFolder, "profile-pending.json");
+            Directory.CreateDirectory(pending);
+            try
+            {
+                for (int i = 0; i < 4; i++)
+                    Check(!b.Sync() && b.Look == old && !recovery.Interrupted, "an unavailable journal leaves settings alone");
+            }
+            finally { Directory.Delete(pending); }
             Check(Count(kind) == before + 1, $"every try has the same {kind} backup: {Count(kind) - before}");
             Check(b.Sync() && b.Look == look && Count(kind) == before + 1, "and so has the one that works");
         }
