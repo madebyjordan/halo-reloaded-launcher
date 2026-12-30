@@ -21,6 +21,7 @@
     <InternalsVisibleTo Include="HaloReloaded.Tests" />
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Ultz.Native.SDL" Version="2.32.10" />
     <AvaloniaResource Include="Art/*" />
     <EmbeddedResource Include="LICENSE" LogicalName="HaloReloaded.License" />
     <EmbeddedResource Include="Art/halo3.svg" LogicalName="HaloReloaded.svg" />

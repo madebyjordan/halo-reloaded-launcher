@@ -45,8 +45,8 @@ internal sealed partial class LauncherWindow : Window
         this.engine = engine;
         this.updater = updater;
         this.automatic = automatic;
-        pickFile = picker ?? NativePick;
-        pickProfileFile = profilePicker ?? NativeProfileFile;
+        pickFile = (title, folder) => WithPicker(() => (picker ?? NativePick)(title, folder));
+        pickProfileFile = save => WithPicker(() => (profilePicker ?? NativeProfileFile)(save));
         this.openUri = openUri ?? (uri => Launcher.LaunchUriAsync(uri));
         this.openFolder = openFolder ?? (folder => Launcher.LaunchDirectoryInfoAsync(folder));
         selected = HaloReloaded.Title.For(State.Selected);
@@ -56,7 +56,11 @@ internal sealed partial class LauncherWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ink("#070A0E");
         stage.Children.Add(canvas);
+        stage.Children.Add(padHints);
         Content = new Viewbox { Stretch = Stretch.Uniform, Child = stage };
+        AddHandler(PointerPressedEvent, (_, _) => LeaveController(), RoutingStrategies.Tunnel);
+        AddHandler(PointerWheelChangedEvent, (_, _) => LeaveController(), RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, (_, _) => LeaveController(), RoutingStrategies.Tunnel);
         KeyDown += HandleKeys;
         AcceptDrops();
         // Holding Enter must not run through the main action of the next dialog.
@@ -133,18 +137,29 @@ internal sealed partial class LauncherWindow : Window
 
     private void Safely(Action action) => Run(() => { action(); return Task.CompletedTask; });
 
+    private void Back()
+    {
+        if (profileJob) operation?.Cancel();
+        else if (recoveryRequired) return;
+        else if (modal != null) Leave();
+        else if (operation != null) ConfirmCancel();
+        else if (page != Page.Library) CloseMenu();
+        else if (draft != null) CancelSetup();
+        else ShowMenu();
+    }
+
     private void HandleKeys(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.F11)
+        {
+            e.Handled = true;
+            ToggleFullscreen();
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            if (profileJob) operation?.Cancel();
-            else if (recoveryRequired) return;
-            else if (modal != null) Leave();
-            else if (operation != null) ConfirmCancel();
-            else if (page != Page.Library) CloseMenu();
-            else if (draft != null) CancelSetup();
-            else ShowMenu();
+            Back();
             return;
         }
         if (modal != null)
@@ -272,6 +287,9 @@ internal sealed partial class LauncherWindow : Window
 
     internal void Draw()
     {
+        primaryGlyph = null;
+        primaryButton = null;
+        setupFocus = null;
         canvas.Children.Clear();
         bool setup = draft != null;
         bool progress = work != null && updating == null;
@@ -312,6 +330,7 @@ internal sealed partial class LauncherWindow : Window
         else if (setup) DrawSetup();
         else DrawLibrary(player);
         canvas.IsHitTestVisible = modal == null;
+        if (modal == null) RefreshController();
     }
 
     private void DrawLibrary(PlayerRecord player)
@@ -333,7 +352,7 @@ internal sealed partial class LauncherWindow : Window
             if (active) band.At(SelectedRow(), 0, 0);
             string gameName = (game == null ? "INSTALL " : "") + t.Name.ToUpperInvariant();
             band.At(Label(gameName, 42, active ? White : Accent, width: game == null ? 444 : 221), 30, active ? 11 : 9);
-            canvas.At(Hit(gameName, band, () => Select(t, true), work == null), 0, y);
+            canvas.At(Hit(gameName, band, () => Select(t, true), work == null), 0, y).Tag = t;
             if (!active || game == null) continue;
             double next = 258;
             if (VersionKnown(game))
@@ -341,6 +360,7 @@ internal sealed partial class LauncherWindow : Window
                 string version = game.Version;
                 var label = Label(version, version.Length > 11 ? 21 : 24, Accent);
                 label.Width = Math.Clamp(Breadth(label), Math.Clamp(version.Length * 10.4, 40, 135), 180);
+                next = Math.Clamp(334 - label.Width, 220, next);
                 canvas.At(label, next, y + 21);
                 ToolTip.SetTip(label, version);
                 next += label.Width + 25;
@@ -362,7 +382,7 @@ internal sealed partial class LauncherWindow : Window
             canvas.At(CheckGameUpdates(game, slot, () => CheckReleases(true, game), State.Offline), 296, 479);
         }
         string action = Installed == null ? "INSTALL" : Installed.NeedsSetup ? "SET UP" : "PLAY";
-        canvas.At(Primary(action, PrimaryAction, false, work == null && !launching), 30, 546);
+        canvas.At(PrimaryWithPrompt(action, PrimaryAction, false, work == null && !launching), 30, 546);
         canvas.At(Graphic(selected.Key + "-emblem", 208, 94), 1014, 476);
         string elapsed = State[selected].Seconds switch
         {

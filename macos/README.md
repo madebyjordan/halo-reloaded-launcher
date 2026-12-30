@@ -8,6 +8,7 @@ tests=Tests/bin/Release/net8.0/HaloReloaded.Tests.dll
 dotnet "$tests" --check-mac
 dotnet "$tests" --check-mac-ui
 dotnet "$tests" --check-menu-ui
+dotnet "$tests" --check-controller
 python3 -B macos/test_release.py
 python3 macos/release.py --output out/mac-test
 dotnet "$tests" --check-mac-images out/mac-test launcher

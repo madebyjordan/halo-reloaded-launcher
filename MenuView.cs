@@ -76,7 +76,7 @@ internal sealed partial class LauncherWindow
             if (page == item) band.At(SelectedRow(), 0, 0);
             string title = item.ToString();
             band.At(Label(title.ToUpperInvariant(), 42, page == item ? White : Accent), 30, 14);
-            canvas.At(Hit(title, band, () => OpenPage(item)), 0, 206 + i * 78);
+            canvas.At(Hit(title, band, () => OpenPage(item)), 0, 206 + i * 78).Tag = item;
         }
 
         canvas.At(TextButton("GitHub", () => OpenProject(), Accent), 30, 621);

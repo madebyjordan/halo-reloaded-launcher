@@ -380,6 +380,18 @@ internal static partial class Tests
         Frame("stop");
         Enter();
         Check(!Has("Stop installing Halo 3?") && engine.Busy && Has("INSTALLING... 65%"), "Enter keeps going");
+        window.ControllerPress(Pad.B);
+        Refresh();
+        Check(Has("Stop installing Halo 3?") && engine.Busy, "controller Back asks before cancelling setup");
+        window.ControllerPress(Pad.A);
+        Refresh();
+        Check(!Has("Stop installing Halo 3?") && engine.Busy, "the default controller choice keeps going");
+        window.ControllerPress(Pad.A);
+        Refresh();
+        Check(Has("Stop installing Halo 3?") && engine.Busy, "activating Cancel also asks first");
+        window.ControllerPress(Pad.B);
+        Refresh();
+        Check(!Has("Stop installing Halo 3?") && engine.Busy, "controller Back dismisses the stop prompt");
         Press("Cancel");
         Press("Stop");
         WaitFor(() => !engine.Busy && Has("HALO 3 Selected") && Has("DISC 2 Selected") && Has("HALO 3   +   ODST") &&

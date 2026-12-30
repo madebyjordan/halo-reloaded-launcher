@@ -45,5 +45,6 @@ dotnet "$tests" --check-mac
 dotnet "$tests" --check-mac-ui
 dotnet "$tests" --check-sync
 dotnet "$tests" --check-menu-ui
+dotnet "$tests" --check-controller
 python3 macos/release.py "${args[@]}"
 dotnet "$tests" --check-mac-images "$RUNNER_TEMP/mac-release" launcher

@@ -28,6 +28,7 @@ def check(path, rid):
         manifest = file.read()
         expected = [b"HaloReloaded.dll", b"Avalonia.Controls.dll",
                     b"libSkiaSharp.dll" if windows else b"libSkiaSharp.so",
+                    b"SDL2.dll" if windows else b"libSDL2-2.0.so",
                     b"System.Private.CoreLib.dll", b"HaloReloaded.deps.json"]
         if not valid or any(name not in manifest for name in expected):
             raise ValueError(f"Invalid {rid} executable or missing bundle components")

@@ -37,7 +37,7 @@ internal sealed partial class LauncherWindow
             if (State.Offline || !await openUri(url)) Message("Game releases", url.ToString());
         })));
         panel.Children.Add(Row("Launcher source", () => OpenProject()));
-        panel.Children.Add(Info("Launcher dependencies include .NET (MIT), Avalonia (MIT) and Skia (BSD). Game packages include the build inventory and font licences in BUILD_MANIFEST.txt and bin/fonts on Windows."));
+        panel.Children.Add(Info("Launcher dependencies include .NET (MIT), Avalonia (MIT), Skia (BSD) and SDL2 (zlib). Game packages include the build inventory and font licences in BUILD_MANIFEST.txt and bin/fonts on Windows."));
         panel.Children.Add(Row("Credits and license", ShowCredits));
         panel.Children.Add(Row("Done", Dismiss));
         ShowModal(panel);

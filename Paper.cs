@@ -205,23 +205,21 @@ internal static class Paper
     private static ShapePath Polygon(string path, string fill, string? stroke = null, double thickness = 0) =>
         new() { Data = StreamGeometry.Parse(path), Fill = Ink(fill), Stroke = stroke == null ? null : Ink(stroke), StrokeThickness = thickness };
 
-    public static Button Primary(string text, Action action, bool small, bool enabled = true)
+    public static Button Primary(string text, Action action, bool small, bool enabled = true, Control? prompt = null)
     {
         var view = Surface(small ? 226 : 314, small ? 93 : 129);
         view.At(Polygon(small ? "M2.5,2.5 H223.5 V66 L199,90.5 H2.5 Z" :
             "M2.5,2.5 H311.5 V94 L279,126.5 H2.5 Z", "#00000000", Ice, small ? 4 : 4.6), 0, 0);
         double size = small ? 34 : 44;
         if (text.Length > 10) size = small ? 26 : 32;
-        var label = Label(text, size, Ice, FontWeight.Bold, size * .1);
-        // A wider font than the board's must not touch the outline.
-        double room = view.Width - 34, breadth = Breadth(label);
-        if (breadth > room)
+        var caption = new StackPanel { Orientation = Orientation.Horizontal, Spacing = small ? 10 : 14 };
+        if (prompt != null) caption.Children.Add(prompt);
+        caption.Children.Add(Label(text, size, Ice, FontWeight.Bold, size * .1));
+        view.At(new Viewbox
         {
-            label.FontSize = size * room / breadth;
-            label.LetterSpacing = label.FontSize * .1;
-        }
-        (label.Width, label.TextAlignment) = (view.Width, TextAlignment.Center);
-        view.At(label, 0, (small ? 25 : 37) + (size - label.FontSize) * .6);
+            Width = view.Width - 32, Height = view.Height - 16,
+            StretchDirection = StretchDirection.DownOnly, Child = caption
+        }, 16, 8);
         return Hit(text, view, action, enabled);
     }
 
@@ -274,7 +272,9 @@ internal static class Paper
         const string ring = "M96,2 A94,94 0 1 1 95.99,2 Z M96,63 A33,33 0 1 0 96.01,63 Z";
         tile.At(Polygon(ring, filled ? ink : "#00000000", ink, 4), 20, 20);
         tile.At(Label(text, 24, blue ? Blue : Gold, width: 222, align: TextAlignment.Center), 5, 232);
-        return Hit(text, tile, action);
+        var button = Hit(text, tile, action);
+        button.Classes.Add("disc");
+        return button;
     }
 
     public static Border ProfileBackdrop() => new()

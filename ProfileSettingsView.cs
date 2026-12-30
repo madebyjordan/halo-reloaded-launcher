@@ -30,6 +30,7 @@ internal sealed partial class LauncherWindow
             scoreLabels[name] = row.At(Label("—", 16, "#E6FFFFFF"), 86, 30);
             createdLabels[name] = row.At(Label("", 20, Accent, width: 200, align: TextAlignment.Right), 418, 11);
             var use = Hit("Use profile " + name, row, () => Safely(() => ActivateProfile(name)));
+            use.Classes.Add("profile-row");
             ToolTip.SetTip(use, name == profiles.Name ? name + " · Current profile" : "Use " + name);
             canvas.At(use, 480, y);
             var edit = Surface(48, 48);

@@ -35,7 +35,9 @@ internal sealed partial class LauncherWindow
             text.StartsWith("Back to") || text.StartsWith("Stop");
         row.At(Label(text, 23, accent ? Highlight : White, width: width - (closes ? 28 : 58)), 14, 8);
         if (!closes) row.At(Label("›", 27, Highlight), width - 26, 4);
-        return Hit(text, row, () => Safely(action));
+        var button = Hit(text, row, () => Safely(action));
+        button.Classes.Add("action-row");
+        return button;
     }
 
     // Enter presses this button as soon as the dialog opens. Keep it to actions that are safe to press
@@ -60,7 +62,7 @@ internal sealed partial class LauncherWindow
     {
         var panel = new StackPanel { Spacing = 7, Width = 600, Tag = back };
         var head = Surface(600, 52);
-        head.At(Label(title, 35, White, FontWeight.Bold, width: 530), 0, 1);
+        head.At(Label(title, 35, White, FontWeight.Bold, width: closable ? 497 : 590), 0, 1);
         if (closable)
         {
             var leave = head.Within(TextButton(back == null ? "Close" : "Back", Leave, Gray, 21), 546, 8, 600);
@@ -79,7 +81,7 @@ internal sealed partial class LauncherWindow
 
     private void ShowModal(StackPanel panel, bool takesFiles = false)
     {
-        Dismiss();
+        Dismiss(replacing: true);
         modalTakesFiles = takesFiles;
         modalBack = panel.Tag as Action;
         var box = new Border
@@ -97,19 +99,25 @@ internal sealed partial class LauncherWindow
         UpdateLayout();
         if (panel.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Classes.Contains(EnterAction)) is not { } button ||
             !button.Focus()) modal.Focus();
+        RefreshController();
     }
 
-    private void Dismiss()
+    private void Dismiss() => Dismiss(replacing: false);
+
+    private void Dismiss(bool replacing)
     {
         launcherStatus = null;
         modalBack = null;
         modalTakesFiles = false;
         filesFor = null;
+        bool wasOpen = modal != null;
+        ClosePadKeyboard();
         if (modal != null) stage.Children.Remove(modal);
         modal = null;
         canvas.IsHitTestVisible = true;
         canvas.Focus();
         KeepEdits();
+        if (wasOpen && !replacing) RefreshController();
     }
 
     // Escape and the top-right button return to the previous dialog when there is one.

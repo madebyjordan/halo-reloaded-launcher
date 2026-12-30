@@ -103,7 +103,9 @@ internal sealed partial class LauncherWindow
             firstPlayer = next;
             Draw();
             ReadCardScores();
-            cards[step > 0 ? 0 : cards.Count - 1].Focus(NavigationMethod.Tab);
+            var card = cards[step > 0 ? 0 : cards.Count - 1];
+            if (usingPad) FocusPad(card);
+            else card.Focus(NavigationMethod.Tab);
         }
     }
 

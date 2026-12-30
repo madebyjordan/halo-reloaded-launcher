@@ -20,7 +20,7 @@ LAUNCHER_ID = "io.github.madebyjordan.haloreloaded"
 DMG = "HaloReloaded.dmg"
 RUNTIME_FILES = ("HaloReloaded.dll", "HaloReloaded.deps.json", "HaloReloaded.runtimeconfig.json",
                  "libhostfxr.dylib", "libhostpolicy.dylib", "libcoreclr.dylib",
-                 "libAvaloniaNative.dylib", "libSkiaSharp.dylib", "libHarfBuzzSharp.dylib")
+                 "libAvaloniaNative.dylib", "libSkiaSharp.dylib", "libHarfBuzzSharp.dylib", "libSDL2-2.0.dylib")
 
 
 def run(*args, **kwargs):

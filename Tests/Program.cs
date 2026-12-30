@@ -54,6 +54,8 @@ internal static partial class Tests
             else if (args is ["--check-ux"]) CheckUx();
             else if (args is ["--check-ux", var shots]) CheckUx(Path.GetFullPath(shots));
             else if (args is ["--check-ux", var shotsFor, var face]) CheckUx(Path.GetFullPath(shotsFor), face);
+            else if (args is ["--check-controller"]) CheckController();
+            else if (args is ["--check-controller", var captures]) CheckController(Path.GetFullPath(captures));
             else if (args is ["--check-profile-ui"]) CheckRecoveryUi();
             else if (args is ["--check-sync"]) { CheckGamerscore(); AccountTests().GetAwaiter().GetResult(); CheckLinking(); }
             else if (args is ["--check-gamerscore"]) CheckGamerscore();

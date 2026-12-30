@@ -79,9 +79,11 @@ internal sealed class App : Application
                 ILauncherUpdates? updater = installed ? new LauncherUpdates() : null;
                 if (store.IsMac && MacLauncher.Running is { } app && MacLauncher.CanUpdate(app))
                     updater = new MacLauncher(app);
-                desktop.MainWindow = new LauncherWindow(new GameLibrary(store, new Releases(), new GameProcess()),
+                var window = new LauncherWindow(new GameLibrary(store, new Releases(), new GameProcess()),
                     desktop.Args?.Contains("--uninstall") == true, startup: interrupted ? "--update-failed" : desktop.Args?.FirstOrDefault(),
                     updater: updater);
+                window.EnableGamepads();
+                desktop.MainWindow = window;
             }
             catch (Exception e)
             {

@@ -74,7 +74,7 @@ internal sealed partial class LauncherWindow
         if (account.LastActive is { } last) details.Add(last.ToLocalTime().ToString("dd MMM yyyy"));
         row.At(Label(string.Join("   ·   ", details), 19, "#B3C5D9", width: 480), 78, 41);
         row.At(Label("›", 32, Highlight), 570, 17);
-        return Hit("Repair as " + account.Name, row, () => ProfileWork("Repairing " + account.Name,
+        var button = Hit("Repair as " + account.Name, row, () => ProfileWork("Repairing " + account.Name,
             (r, _, token) => r.RepairAccount(account, token),
             () =>
             {
@@ -84,6 +84,8 @@ internal sealed partial class LauncherWindow
             },
             detail: "Backing up your progress and checking your profile. Keep the game closed until repair finishes.",
             failed: RepairFailed));
+        button.Classes.Add("action-row");
+        return button;
     }
 
     private void MoreRepairOptions()

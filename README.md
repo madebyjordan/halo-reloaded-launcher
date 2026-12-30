@@ -26,6 +26,22 @@ The same program is the installer and the launcher. The first managed install ad
 
 On Windows, Halo Reloaded replaces the standard **Halo 3** and **Halo 3 ODST** desktop shortcuts with one **Halo Reloaded** shortcut. It saves the originals for uninstall and leaves custom shortcuts and the games’ Start menu entries in place. To recreate a missing shortcut, open the installed launcher and choose **Menu → Help → Repair desktop shortcut**. If another item already uses the name **Halo Reloaded** on your desktop, rename it first.
 
+## Controller
+
+Connect a controller before or after opening Halo Reloaded. The launcher uses SDL2 on Windows, Linux and Mac. The prompts use Xbox button names. Press **View / Select** for fullscreen or **F11** on a keyboard.
+
+| Control | Action |
+| --- | --- |
+| D-pad or left stick | Move the highlight. Left and right also adjust settings. |
+| A | Play or set up the highlighted game, select a control or open the on-screen keyboard in a text field. |
+| B | Go back, cancel an operation or open the menu from the library. |
+| Menu / Start | Open or close the menu. |
+| X | Open settings for the installed game in the library. |
+| Y | Switch or create a profile. |
+| LB / RB | Switch games, menu sections or profile pages. Scroll long dialogs. |
+
+For a gamertag or pairing code, press **A** to type, **X** to delete, **Y** to change case and **Menu / Start** to finish. Review the text before confirming. Native file and folder pickers may still need a mouse or keyboard. Controller input pauses when the launcher loses focus or a game is running.
+
 ## Menu
 
 ![General settings with release branch, automatic updates and install location](docs/menu-general.png)
@@ -221,6 +237,7 @@ dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-shortcuts
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-menu-ui
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-ux
+dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-controller
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-upgrade-ui
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-linked-updates
 dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-game-offers
@@ -234,6 +251,8 @@ dotnet Tests/bin/Release/net8.0/HaloReloaded.Tests.dll --check-releases
 ```
 
 The default suite uses temporary fixtures and a test child process. Clear any custom `HALO3_DATA` or `ODST_DATA` environment variables before testing portable discovery. The headless suite drives the real controls with software rendering, including cancellation and player switching. `--check-ux` covers setup, cancelling, settings, game files, crashes and keyboard use. Give it a folder to save each screen, and a font name to see the layout without Conduit, for example `--check-ux out/ux Arial`. The profile suite checks recovery, backup rotation, interrupted writes, conflicting copies, portable imports and consent before replacing files. `--check-server` links and syncs two temporary libraries through a local copy of the Halo 3 Online server, and needs Node.js. `--check-linked-updates` runs the isolated linked-game tests. `--check-game-offers` compares the current library with the live feeds without downloading any game or changing the library. The optional release check downloads and validates both platforms' packages sequentially and never executes a downloaded tool.
+
+`--check-controller` checks the bundled SDL2 driver with a virtual controller and exercises navigation in a temporary library with a simulated game process. Pass an output directory after the flag to save software-rendered screenshots.
 
 The optional standalone handoff tests use local checkouts of the two games with the Halo Reloaded upgrade action. They use `halo-3-reloaded` (or `halo-3`) and `odst-reloaded` next to this repository by default. To specify other locations, use these commands with the actual paths.
 

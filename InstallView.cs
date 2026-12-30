@@ -94,8 +94,9 @@ internal sealed partial class LauncherWindow
         var second = canvas.At(Disc(secondLabel, maps || plan.Maps != null, h3, ChooseMaps), 660, 219);
         if (source != null) ToolTip.SetTip(first, source);
         if (plan.Maps != null) ToolTip.SetTip(second, plan.Maps);
-        canvas.At(Primary("INSTALL", () => Run(InstallSelected), true), 30, 582);
-        if (!chosen) canvas.Within(TextButton("Use existing files", () => UseExisting(selected), Gray), 790, 613, 961);
+        var install = canvas.At(PrimaryWithPrompt("INSTALL", () => Run(InstallSelected), true), 30, 582);
+        setupFocus = chosen ? install : first;
+        if (!chosen) canvas.Within(TextButton("Use existing files", () => UseExisting(selected), Gray), 790, 613, 940);
         canvas.At(TextButton("Cancel", CancelSetup, Gray), 985, 613);
         canvas.Within(TextButton("Install Options", InstallOptions, Gray), 1092, 613);
         void Chosen(string? path, int x)
