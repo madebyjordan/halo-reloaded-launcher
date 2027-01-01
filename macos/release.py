@@ -18,7 +18,7 @@ ARCHES = {"arm64": "osx-arm64", "x86_64": "osx-x64"}
 
 LAUNCHER_ID = "io.github.madebyjordan.haloreloaded"
 DMG = "HaloReloaded.dmg"
-RUNTIME_FILES = ("HaloReloaded.dll", "HaloReloaded.deps.json", "HaloReloaded.runtimeconfig.json",
+RUNTIME_FILES = ("HaloReloaded.dll", "HaloReloaded.deps.json", "HaloReloaded.runtimeconfig.json", "QRCoder.dll",
                  "libhostfxr.dylib", "libhostpolicy.dylib", "libcoreclr.dylib",
                  "libAvaloniaNative.dylib", "libSkiaSharp.dylib", "libHarfBuzzSharp.dylib", "libSDL2-2.0.dylib")
 

@@ -4,7 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>1.6.0</Version>
+    <Version>1.7.0</Version>
     <InformationalVersion Condition="'$(Configuration)' == 'Debug'">$(Version)-dev</InformationalVersion>
     <Product>Halo Reloaded</Product>
     <Company>Halo Reloaded</Company>
@@ -22,6 +22,7 @@
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Ultz.Native.SDL" Version="2.32.10" />
+    <PackageReference Include="QRCoder" Version="1.7.0" />
     <AvaloniaResource Include="Art/*" />
     <EmbeddedResource Include="LICENSE" LogicalName="HaloReloaded.License" />
     <EmbeddedResource Include="Art/halo3.svg" LogicalName="HaloReloaded.svg" />

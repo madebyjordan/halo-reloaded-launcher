@@ -26,7 +26,7 @@ def check(path, rid):
             valid = header[:6] == b"\x7fELF\x02\x01" and header[18:20] == b"\x3e\x00"
         file.seek(-128 * 1024, os.SEEK_END)
         manifest = file.read()
-        expected = [b"HaloReloaded.dll", b"Avalonia.Controls.dll",
+        expected = [b"HaloReloaded.dll", b"Avalonia.Controls.dll", b"QRCoder.dll",
                     b"libSkiaSharp.dll" if windows else b"libSkiaSharp.so",
                     b"SDL2.dll" if windows else b"libSDL2-2.0.so",
                     b"System.Private.CoreLib.dll", b"HaloReloaded.deps.json"]

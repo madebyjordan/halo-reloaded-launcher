@@ -119,6 +119,7 @@ internal static partial class Tests
             string old = server.Code;
             Press(pc, "Get code");
             Until(pc, () => server.Code != old && Texts(pc).Contains(server.Code), "no code on screen");
+            Check(pc.GetVisualDescendants().OfType<PairingQr>().Count() == 1, "one QR code alongside manual entry");
         }
         void Enter()
         {
@@ -138,6 +139,19 @@ internal static partial class Tests
         Frame(pc, "code");
         Press(pc, "Cancel");
         Until(pc, () => Find(pc, "Get code") != null, "cancel waiting");
+        Check(!pc.GetVisualDescendants().OfType<PairingQr>().Any(), "cancel removes the QR code");
+
+        Offer();
+        var phone = new AccountServer(server).Join(server.Code, "android",
+            AccountSignIn.Hash(AccountSignIn.NewToken()), default);
+        Until(pc, () => phone.IsCompleted && Find(pc, "Approve") != null, "Android requests approval");
+        Check(Texts(pc).Contains(phone.GetAwaiter().GetResult().Number) &&
+            Texts(pc).Contains("Only approve if your Android device shows this number."),
+            "Android pairing shows the matching number and approval prompt");
+        Press(pc, "Cancel");
+        Until(pc, () => Find(pc, "Get code") != null, "decline the Android request");
+        Check(player.Devices.Count == 0, "a scanned code alone cannot link a device");
+
         Offer();
         Enter();
         string Number(LauncherWindow w) => Texts(w).Single(t => t.Length == 6 && t.All(char.IsAsciiDigit));

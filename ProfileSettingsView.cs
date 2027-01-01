@@ -15,6 +15,19 @@ internal sealed partial class LauncherWindow
         var profiles = engine.Profiles;
         scoreLabels.Clear();
         createdLabels.Clear();
+        if (linkCode != null)
+        {
+            foreach (var button in canvas.Children.OfType<Button>()) button.IsEnabled = false;
+            Heading("Link " + profiles.Name, 192);
+            canvas.At(new PairingQr(linkCode), 480, 269);
+            canvas.At(Label("Android  ›  Link profile  ›  Scan QR code", 21, White, width: 405), 751, 277);
+            canvas.At(Label("Or enter this code in the launcher", 20, MenuBlue, width: 404), 751, 323);
+            canvas.At(Label(linkCode, 46, Ice, FontWeight.Bold, 5), 750, 358);
+            canvas.At(Label("Only approve if the numbers match.", 20, MenuBlue, width: 404), 751, 455);
+            timeLeft = canvas.At(Label("5:00", 22, Accent), 751, 535);
+            MenuButton("Cancel", "Cancel", 1023, 523, 123, () => operation?.Cancel());
+            return;
+        }
         firstSetting = Math.Min(firstSetting, (profiles.Names.Length - 1) / SettingsPageSize * SettingsPageSize);
         int y = 206;
         foreach (var name in profiles.Names.Skip(firstSetting).Take(SettingsPageSize))
@@ -46,28 +59,8 @@ internal sealed partial class LauncherWindow
             canvas.At(TextButton("Next", () => { firstSetting += SettingsPageSize; Draw(); }, MenuBlue, 19), 1108, 411);
 
         Heading("Your devices", 433);
-        if (linkCode != null)
-        {
-            canvas.At(Label("Enter this code on your new device.", 20, MenuBlue, width: 415), 480, 517);
-            foreach (var button in canvas.Children.OfType<Button>()) button.IsEnabled = false;
-            canvas.At(new Border
-            {
-                Width = 96, Height = 52, BorderThickness = new Thickness(2), BorderBrush = Ink("#62BDFD"),
-                Child = Label(linkCode, 20, "#62BDFD", align: TextAlignment.Center)
-            }, 907, 504);
-            var stop = Surface(123, 50);
-            stop.At(new Border
-            {
-                Width = 123, Height = 50, BorderThickness = new Thickness(1),
-                BorderBrush = Ink("#2E3639"), Background = Ink("#16212C")
-            }, 0, 0);
-            timeLeft = stop.At(Label("5:00", 20, Accent), 13, 12);
-            stop.At(Label("Cancel", 20, MenuBlue), 56, 12);
-            canvas.At(Hit("Cancel", stop, () => operation?.Cancel()), 1023, 505);
-            return;
-        }
         DrawDevices();
-        MenuButton("Get code", "Get code", 907, 505, 108, GetCode);
+        MenuButton("Get code", "QR / code", 907, 505, 108, GetCode, tip: "Link Android or another device");
         MenuButton("Enter code", "Enter code", 1023, 505, 123, () => EnterCode(), true);
         canvas.At(TextButton("Switch profile", () => Safely(SwitchProfile), Accent, 18), 480, 601);
         canvas.At(TextButton("Create Profile", CreateProfile, Accent, 18), 612, 601);

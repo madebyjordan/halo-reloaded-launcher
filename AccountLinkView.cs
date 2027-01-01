@@ -53,7 +53,7 @@ internal sealed partial class LauncherWindow
     private string MachineName(Machine machine) =>
         (machine.Platform ?? (machine.You ? engine.PlatformName : null)) switch
         {
-            "windows" => "Windows PC", "mac" => "Mac", "linux" => "Linux PC", _ => "First device"
+            "windows" => "Windows PC", "mac" => "Mac", "linux" => "Linux PC", "android" => "Android", _ => "First device"
         };
 
     private void DrawDevices()
@@ -111,7 +111,7 @@ internal sealed partial class LauncherWindow
 
     private void RecoverProfile(string name)
     {
-        var panel = Panel("Recover profile", $"{name} already exists. On a device where you play as {name}, open Menu → Profiles → Get code.");
+        var panel = Panel("Recover profile", $"{name} already exists. On a device where you play as {name}, open Menu → Profiles → QR / code.");
         panel.Children.Add(Row("Enter code", () => EnterCode(name), true));
         panel.Children.Add(Row("Switch profile", SwitchProfile));
         panel.Children.Add(Row("Cancel", Dismiss));
@@ -120,7 +120,7 @@ internal sealed partial class LauncherWindow
 
     private void EnterCode(string? expected = null)
     {
-        var panel = Panel("Enter code", "On your other device, open Menu → Profiles → Get code.");
+        var panel = Panel("Enter code", "On your other device, open Menu → Profiles → QR / code.");
         var input = new TextBox { MaxLength = 12, FontSize = 24, Watermark = "Six-character code" };
         panel.Children.Add(input);
         void Connect()
@@ -154,6 +154,8 @@ internal sealed partial class LauncherWindow
     {
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var panel = NumberPanel(account.Request!.Number, account.Name);
+        if (account.Request.Platform == "android")
+            panel.Children.Add(Info("Only approve if your Android device shows this number."));
         if (trouble != null) panel.Children.Add(Info(trouble));
         panel.Children.Add(Row("Approve", () => answer.TrySetResult(true), true));
         panel.Children.Add(Row("Cancel", () => answer.TrySetResult(false)));

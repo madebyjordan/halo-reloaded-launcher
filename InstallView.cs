@@ -23,6 +23,8 @@ internal sealed partial class LauncherWindow
         public (string Text, bool Enough)? Space { get; set; }
         public bool Desktop { get; set; } = true;
         public bool Both => Sources.ContainsKey(Main.Other.Id);
+        public bool Searching { get; set; }
+        public DiscMedia.Found[]? Detected { get; set; }
     }
 
     // Optional desktop registration must never be a prerequisite for game setup.
@@ -49,7 +51,7 @@ internal sealed partial class LauncherWindow
         }
     }
 
-    internal void BeginSetup(Title title)
+    internal void BeginSetup(Title title, bool discover = true)
     {
         if (!engine.Store.Platform.Supports(title)) return;
         Dismiss();
@@ -71,6 +73,7 @@ internal sealed partial class LauncherWindow
         }
         Draw();
         if (draft.Sources.Count > 0) MeasureSpace(draft);
+        else if (discover && automatic && !engine.Store.Isolated) SearchDiscs(draft, false);
     }
 
     private void CancelSetup()
@@ -88,6 +91,7 @@ internal sealed partial class LauncherWindow
         bool h3 = selected == Games.Halo3;
         bool chosen = plan.Sources.TryGetValue(selected.Id, out var source);
         bool maps = HasMaps;
+        DrawDiscovery(plan);
         string firstLabel = chosen ? (h3 ? "HALO 3 Selected" : "DISC 1 Selected") : (h3 ? "Install HALO 3" : "Install DISC 1");
         string secondLabel = plan.Maps != null ? "DISC 2 Selected" : maps ? "DISC 2 Installed" : "Install DISC 2";
         var first = canvas.At(Disc(firstLabel, chosen, h3, () => Run(() => ChooseBase(selected), WrongDisc)), 388, 219);

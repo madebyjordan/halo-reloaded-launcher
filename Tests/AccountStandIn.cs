@@ -93,7 +93,7 @@ internal sealed class StandIn : HttpMessageHandler
     {
         var json = call.StartsWith("POST") ? JsonDocument.Parse(body).RootElement : default;
         string? Text(string key) => json.TryGetProperty(key, out var v) ? v.GetString() : null;
-        static bool Known(string? platform) => platform is "windows" or "mac" or "linux";
+        static bool Known(string? platform) => platform is "windows" or "mac" or "linux" or "android";
         if (call == "POST /xlive/v1/accounts")
         {
             if (request.Headers.Authorization != null) throw new InvalidOperationException("Registration must be anonymous.");

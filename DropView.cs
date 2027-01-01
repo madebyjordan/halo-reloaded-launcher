@@ -141,7 +141,7 @@ internal sealed partial class LauncherWindow
                 AlreadyInstalled(discs.Select(d => GameOf(d.Kind)!));
                 return;
             }
-            BeginSetup(bases.Keys.FirstOrDefault() ?? Games.Halo3);
+            BeginSetup(bases.Keys.FirstOrDefault() ?? Games.Halo3, discover: false);
         }
         var plan = draft!;
         int used = 0;

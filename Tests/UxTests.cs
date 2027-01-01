@@ -51,6 +51,14 @@ internal static partial class Tests
                 "a folder is searched for games and discs, and a game keeps its own disc to itself");
             foreach (string direct in new[] { copy, entry })
                 Check(FileSearch.Look(store, [direct]) is { Games: [var same], Discs: [] } && same.Path == entry, "a game's folder or program is enough");
+            var isos = temp.Folder("Games", "ISOs");
+            Fixtures.Image(Path.Combine(isos, "unknown.ISO"), DiscKind.Halo3);
+            Fixtures.Image(Path.Combine(isos, "extra.iso"), DiscKind.Mythic);
+            var games = Path.Combine(temp.Root, "Games");
+            var detected = DiscDiscovery.Find([games, games, isos, Path.Combine(games, "gone")], default);
+            Check(detected.Count == 4 && detected.Count(d => d.Kind == DiscKind.Halo3) == 2 &&
+                detected.Count(d => d.Kind == DiscKind.Campaign) == 1 && detected.Count(d => d.Kind == DiscKind.Mythic) == 1,
+                "passive search finds ambiguous copies and optional discs, skipping duplicates, broken images and deep folders");
         }
         CheckMovedDisc().GetAwaiter().GetResult();
         CheckPace();
@@ -289,8 +297,33 @@ internal static partial class Tests
             Check(!Framed(), "the drop frame goes away");
         }
 
-        // First installation from discs dropped in any order.
         Open();
+        // Only the isolated library is eligible for passive discovery in these checks.
+        Directory.CreateDirectory(store.Current.Root);
+        string detected = Path.Combine(store.Current.Root, "First.iso");
+        string duplicate = Path.Combine(store.Current.Root, "Second.iso");
+        Fixtures.Image(detected, DiscKind.Halo3);
+        Press("INSTALL HALO 3");
+        Press("Find discs");
+        WaitFor(() => Has("First.iso") && ButtonFor("1 disc found") != null, "one match fills the right slot");
+        Check(!engine.Busy && asked == null, "finding a disc neither installs it nor opens a file picker");
+        Frame("setup-detected");
+        Fixtures.Image(duplicate, DiscKind.Halo3);
+        Press("Search again");
+        WaitFor(() => ButtonFor("2 discs found") != null && Has("First.iso"), "rescan keeps chosen source");
+        Press("Cancel");
+        Press("INSTALL HALO 3");
+        Press("Find discs");
+        WaitFor(() => ButtonFor("2 discs found") != null, "both copies offered");
+        Check(!Has("HALO 3 Selected"), "no automatic choice between two copies");
+        Press("2 discs found");
+        Press(Title.Halo3.Media + "   ·   " + duplicate);
+        WaitFor(() => Has("Second.iso"), "player chooses the other image");
+        Press("Cancel");
+        File.Delete(detected);
+        File.Delete(duplicate);
+
+        // First installation from discs dropped in any order.
         Press("INSTALL HALO 3");
         Check(ButtonFor("Use existing files") != null && !Has("GB free"), "the setup screen is two discs and one other way in");
         Frame("setup-empty");

@@ -79,7 +79,7 @@ Starting with 1.1.0, the installed launcher checks when opened online. It downlo
 
 Bring your own Xbox 360 media. The installer downloads the port programs from the [Halo 3 releases](https://github.com/madebyjordan/halo-3-reloaded/releases) and [ODST releases](https://github.com/madebyjordan/odst-reloaded/releases). It does not include or download retail game data. Allow space for each extracted disc, game programs and generated files.
 
-1. Choose **Install Halo 3** or, on Windows and Linux, **Install ODST** in the library.
+1. Choose **Install Halo 3** or, on Windows and Linux, **Install ODST** in the library. Setup looks for readable discs, extracted folders and ISO files in the library, near the launcher and on mounted removable media. It also checks Downloads and Desktop, on Mac only when you request a search. A single matching game disc is selected for you. Choose the detected disc count to compare copies or add optional maps. **Search again** checks newly mounted media. Installation waits for your confirmation.
 2. Choose the first disc card to pick an ISO, or drag your ISOs onto the window. The launcher works out which disc is which and warns you if the drive is too full. For files you already have, choose **Use existing files** and pick their folder, or a folder up to three levels above it. The launcher finds an extracted disc (`default.xex` and `maps`), a disc image or an installed game inside. The installer reuses that folder in place, so keep it accessible.
 3. To install both titles in one pass, drop both discs on the window or use **Install Options → Also install …** and choose the other title's base disc. You can also change the library folder for new files there.
 4. Choose the optional **Disc 2** card if you have the multiplayer expansion and want to install it for Halo 3.
@@ -139,8 +139,8 @@ Managed ODST uses `%LOCALAPPDATA%\halo-profiles` on Windows or `$XDG_DATA_HOME/h
 
 Link a device once. After that your Halo 3 name, rank, stats, friends and campaign progress are the same on both, and you can play on either.
 
-1. On the device you already play on, open **Menu → Profiles** and choose **Get code**. The code works once, for five minutes.
-2. On the new device, open **Menu → Profiles**, choose **Enter code** and type it. The devices can be anywhere.
+1. On the device you already play on, select the profile you want, open **Menu → Profiles** and choose **QR / code**. The code works once, for five minutes.
+2. On Android, open **Link profile → Scan QR code** and point the camera at the QR code. Choose **Connect**. You can also use **Enter code** on Android or in **Menu → Profiles** on another computer. Each profile needs its own approval.
 3. Check that both show the same number and choose **Approve** on the first device.
 
 Your progress is kept on our server. The launcher picks up whatever is newer when you open it and before you play, and sends what changed when you quit the game. Finished missions and skulls are always combined. For appearance and controls, the later play wins. A backup is made before anything is replaced, and the one from before linking is kept. Mid-mission checkpoints, Forge maps and ODST progress stay on each device.
